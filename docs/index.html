@@ -175,13 +175,16 @@ function synthetic({model,res,n,seed}){
 let DATA=null, STATS=null, pinned=[];
 const tip=$("tip");
 
+// The control is drawn only when the data really has one (member id "c00", listed first)
+function ctrlIdx(d){ const i=d.members.findIndex(m=>m.id==="c00"); return i; }
 function computeStats(d){
+  const ci=ctrlIdx(d);
   return d.fhours.map((f,j)=>{
     const vals=d.members.map(m=>m.qpf24[j]).filter(v=>v!=null);
     const s=[...vals].sort((a,b)=>a-b), n=s.length;
     if(!n) return {f, n, min:null,max:null,p10:null,p25:null,med:null,p75:null,p90:null,mean:null,ctrl:null,prob:PROB_THRESH.map(()=>0)};
     return {f, n, min:s[0], max:s[n-1], p10:pct(s,.1), p25:pct(s,.25), med:pct(s,.5), p75:pct(s,.75), p90:pct(s,.9),
-      mean:vals.reduce((a,b)=>a+b,0)/n, ctrl:d.members[0].qpf24[j],
+      mean:vals.reduce((a,b)=>a+b,0)/n, ctrl:ci<0?null:d.members[ci].qpf24[j],
       prob:PROB_THRESH.map(t=>vals.filter(v=>v>=t).length/n)};
   });
 }
@@ -282,7 +285,8 @@ function render(){
   const line=(key,col)=>{ const ok=STATS.filter(s=>s[key]!=null); const pts=ok.map(s=>`${X(s.f)},${Y(s[key])}`).join(" ");
     el("polyline",{points:pts,fill:"none",stroke:col,"stroke-width":2,"stroke-linejoin":"round"},g);
     ok.forEach(s=>el("circle",{cx:X(s.f),cy:Y(s[key]),r:2.3,fill:col,stroke:"#fff","stroke-width":0.8},g)); };
-  line("mean","#178a2a"); line("ctrl","#1f4fd1");
+  const hasCtrl=ctrlIdx(d)>=0;
+  line("mean","#178a2a"); if(hasCtrl) line("ctrl","#1f4fd1");
   pinned.forEach((mi,k)=>{ const m=d.members[mi]; const pts=d.fhours.map((f,j)=>m.qpf24[j]==null?null:`${X(f)},${Y(m.qpf24[j])}`).filter(Boolean).join(" ");
     el("polyline",{points:pts,fill:"none",stroke:PIN_COLORS[k],"stroke-width":2,"stroke-dasharray":"5 3"},g);
     const j=m.qpf24.indexOf(Math.max(...m.qpf24.map(v=>v||0)));
@@ -290,8 +294,9 @@ function render(){
   el("rect",{x:L,y:bxY,width:PW,height:bxH,fill:"none",stroke:"#c9ced6"},g);
   // legend
   const lg=el("g",{transform:`translate(${L+10},${bxY+10})`},g);
-  el("rect",{x:-6,y:-8,width:112,height:44,fill:"#fff",stroke:"#d9dde3",rx:4},lg);
-  [["Control","#1f4fd1"],["Mean","#178a2a"]].forEach(([n,c],i)=>{ el("line",{x1:0,x2:22,y1:6+i*17,y2:6+i*17,stroke:c,"stroke-width":2},lg);
+  const lgItems=hasCtrl?[["Control","#1f4fd1"],["Mean","#178a2a"]]:[["Mean","#178a2a"]];
+  el("rect",{x:-6,y:-8,width:112,height:10+lgItems.length*17,fill:"#fff",stroke:"#d9dde3",rx:4},lg);
+  lgItems.forEach(([n,c],i)=>{ el("line",{x1:0,x2:22,y1:6+i*17,y2:6+i*17,stroke:c,"stroke-width":2},lg);
     el("circle",{cx:11,cy:6+i*17,r:2.6,fill:c},lg); const t=el("text",{x:30,y:10+i*17,"font-size":11,fill:"#1b1f24"},lg); t.textContent=n; });
 
   // ---- x axis ----
@@ -336,7 +341,7 @@ function render(){
       const mi=order[r]; cross.setAttribute("opacity",0); colHi.setAttribute("opacity",0);
       rowHi.setAttribute("y",topY+chH-(r+1)*rowH); rowHi.setAttribute("opacity",1);
       const m=d.members[mi]; const tot=m.qpf24.filter((_,k)=>d.fhours[k]%24===0).reduce((a,b)=>a+(b||0),0);
-      show(`<h4>Member ${esc(m.id)}${mi===0?" (control)":""}</h4>Run total (F${d.fhours[d.fhours.length-1]}): <b>${tot.toFixed(2)}"</b><br>Max 24-h: <b>${Math.max(...m.qpf24.map(v=>v||0)).toFixed(2)}"</b><br><span style="color:#7a8491">Click to ${pinned.includes(mi)?"remove overlay":"overlay on meteogram"}</span>`,e);
+      show(`<h4>Member ${esc(m.id)}${d.members[mi].id==="c00"?" (control)":""}</h4>Run total (F${d.fhours[d.fhours.length-1]}): <b>${tot.toFixed(2)}"</b><br>Max 24-h: <b>${Math.max(...m.qpf24.map(v=>v||0)).toFixed(2)}"</b><br><span style="color:#7a8491">Click to ${pinned.includes(mi)?"remove overlay":"overlay on meteogram"}</span>`,e);
       return;
     }
     if(j<0){ hide(); return; }
@@ -348,7 +353,7 @@ function render(){
       rowHi.setAttribute("y",topY+chH-(r+1)*rowH); rowHi.setAttribute("opacity",1); colHi.setAttribute("opacity",0);
       const rank=v==null?"–":1+d.members.filter(o=>o.qpf24[j]>v).length;
       const c=qpfColor(v)||"#fff";
-      show(head+`<table><tr><td><span class="sw" style="background:${c}"></span>Member ${esc(m.id)}${mi===0?" (ctrl)":""}</td><td class="v">${fmt(v)}</td></tr>
+      show(head+`<table><tr><td><span class="sw" style="background:${c}"></span>Member ${esc(m.id)}${m.id==="c00"?" (ctrl)":""}</td><td class="v">${fmt(v)}</td></tr>
         <tr><td>Rank (wettest = 1)</td><td class="v">${rank} / ${nM}</td></tr>
         <tr><td>Ensemble mean</td><td class="v">${fmt(s.mean)}</td></tr><tr><td>Median</td><td class="v">${fmt(s.med)}</td></tr></table>`,e);
     } else {
@@ -356,7 +361,7 @@ function render(){
       colHi.setAttribute("x",X(f)-cw/2); colHi.setAttribute("opacity",inChic?1:0);
       const pins=pinned.map((mi,k)=>`<tr><td><span class="sw" style="background:${PIN_COLORS[k]}"></span>Member ${esc(d.members[mi].id)}</td><td class="v">${fmt(d.members[mi].qpf24[j])}</td></tr>`).join("");
       show(head+`<table>
-        <tr><td><span class="sw" style="background:#1f4fd1"></span>Control</td><td class="v">${fmt(s.ctrl)}</td></tr>
+        ${hasCtrl?`<tr><td><span class="sw" style="background:#1f4fd1"></span>Control</td><td class="v">${fmt(s.ctrl)}</td></tr>`:""}
         <tr><td><span class="sw" style="background:#178a2a"></span>Mean</td><td class="v">${fmt(s.mean)}</td></tr>${pins}
         <tr><td>Max</td><td class="v">${fmt(s.max)}</td></tr><tr><td>90th pct</td><td class="v">${fmt(s.p90)}</td></tr>
         <tr><td>75th pct</td><td class="v">${fmt(s.p75)}</td></tr><tr><td>Median</td><td class="v">${fmt(s.med)}</td></tr>
@@ -434,3 +439,4 @@ async function safeLoad(i){ try{ await load(i); }catch(err){ document.querySelec
 </script>
 </body>
 </html>
+
