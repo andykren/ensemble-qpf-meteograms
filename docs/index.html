@@ -58,6 +58,12 @@
   .tip td.v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;padding-right:0}
   .tip .sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:4px;border:1px solid rgba(0,0,0,.15)}
   footer{color:var(--muted);font-size:11.5px;margin-top:8px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .trend{margin-top:12px;padding:10px 10px 6px}
+  .thead{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 4px 6px}
+  .thead h2{font-size:15px;margin:0}
+  .thead label{font-size:13px;color:var(--ink2);display:flex;gap:6px;align-items:center}
+  .hint{font-size:12px;color:var(--muted);margin:0}
+  .trend h3{font-size:13px;margin:10px 4px 2px;color:var(--ink)}
   details{margin-top:10px;background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:6px 12px}
   details summary{cursor:pointer;font-size:13px;color:var(--ink2)}
   .tbl{overflow:auto;max-height:340px;margin-top:6px}
@@ -98,6 +104,26 @@
     <span><span id="credit"></span> <a id="csv" hidden>Download CSV</a></span>
     <span>Each cell is the 24-h total ending at that time. Boxes: 25th–75th pct, line = median, whiskers = min–max.</span>
   </footer>
+
+  <section class="card trend" id="trendSec" hidden>
+    <div class="thead">
+      <h2>Run-to-run trend</h2>
+      <label>Show <select id="trendStat">
+        <option value="mean">Ensemble mean</option>
+        <option value="med">Median</option>
+        <option value="p90">90th percentile</option>
+        <option value="max">Maximum</option>
+        <option value="prob0">P(≥0.25")</option>
+        <option value="prob1">P(≥0.5")</option>
+        <option value="prob2">P(≥1")</option>
+      </select></label>
+      <span class="hint">Rows are runs of this model (newest at top), lined up by valid time. Click a column to see how each run forecast that 24-h window.</span>
+    </div>
+    <p class="hint" id="trendNote"></p>
+    <svg id="trend" role="img" aria-label="Run-to-run trend grid"></svg>
+    <h3 id="dprogTitle"></h3>
+    <svg id="dprog" role="img" aria-label="Forecasts of one 24-hour window by run"></svg>
+  </section>
 
   <details>
     <summary>Table view (ensemble statistics by window)</summary>
@@ -397,6 +423,140 @@ function renderTable(){
   $("table").innerHTML=h+"</table>";
 }
 
+/* ---------------- run-to-run trend ---------------- */
+const RUN_CACHE={};
+const TREND={runs:[],sel:null};
+function tipShow(html,e){ tip.innerHTML=html; tip.style.display="block";
+  const tw=tip.offsetWidth, th=tip.offsetHeight; let lx=e.clientX+14, ly=e.clientY+14;
+  if(lx+tw>innerWidth-8) lx=e.clientX-tw-14; if(ly+th>innerHeight-8) ly=e.clientY-th-14;
+  tip.style.left=lx+"px"; tip.style.top=ly+"px"; }
+function tipHide(){ tip.style.display="none"; }
+function statVal(s,k){ return k.startsWith("prob") ? s.prob[+k.slice(4)] : s[k]; }
+function probColor(p){ return !(p>0)?null: p<.1?"#e8f0fb":p<.3?"#bcd3f3":p<.5?"#86b0ea":p<.7?"#4f88db":p<.9?"#2563c4":"#123f8c"; }
+function runShort(d){ return `${pad2(d.getUTCHours())}Z ${DOW[d.getUTCDay()]} ${d.getUTCMonth()+1}/${d.getUTCDate()}`; }
+function statsTable(s){
+  return `<table>${s.ctrl!=null?`<tr><td><span class="sw" style="background:#1f4fd1"></span>Control</td><td class="v">${fmt(s.ctrl)}</td></tr>`:""}
+    <tr><td><span class="sw" style="background:#178a2a"></span>Mean</td><td class="v">${fmt(s.mean)}</td></tr>
+    <tr><td>Max</td><td class="v">${fmt(s.max)}</td></tr><tr><td>90th pct</td><td class="v">${fmt(s.p90)}</td></tr>
+    <tr><td>Median</td><td class="v">${fmt(s.med)}</td></tr><tr><td>10th pct</td><td class="v">${fmt(s.p10)}</td></tr>
+    <tr><td>Min</td><td class="v">${fmt(s.min)}</td></tr>
+    ${PROB_THRESH.map((t,i)=>`<tr><td>P(≥${t}")</td><td class="v">${Math.round(s.prob[i]*100)}%</td></tr>`).join("")}</table>`;
+}
+
+async function loadTrend(){
+  const sec=$("trendSec");
+  if(!MANIFEST || !DATA || DATA.synthetic || !DATA.key){ sec.hidden=true; return; }
+  sec.hidden=false;
+  const list=(MANIFEST.runs[$("site").value]||[]).filter(r=>r.key===DATA.key);
+  const docs=await Promise.all(list.map(async r=>{
+    if(!RUN_CACHE[r.file]){ try{ const x=await fetch(r.file,{cache:"no-store"}); if(!x.ok) return null; RUN_CACHE[r.file]=await x.json(); }catch(e){ return null; } }
+    return RUN_CACHE[r.file]; }));
+  TREND.runs=docs.filter(Boolean).map(d=>({init:new Date(d.init), stats:computeStats(d)})).sort((a,b)=>a.init-b.init);
+  if(TREND.runs.length<2){
+    $("trendNote").textContent=`The trend appears once two or more ${DATA.model} runs are available (${TREND.runs.length} so far).`;
+    $("trend").innerHTML=""; $("dprog").innerHTML=""; $("dprogTitle").textContent=""; return;
+  }
+  $("trendNote").textContent="";
+  renderTrend();
+}
+
+function renderTrend(){
+  const runs=TREND.runs; if(runs.length<2) return;
+  const key=$("trendStat").value, isP=key.startsWith("prob"), showVals=$("vals").checked;
+  const vset=new Set(); runs.forEach(r=>r.stats.forEach(s=>vset.add(r.init.getTime()+s.f*3600e3)));
+  const vts=[...vset].sort((a,b)=>a-b), H6=6*3600e3;
+  const latest=runs[runs.length-1];
+  if(TREND.sel==null || !vset.has(TREND.sel)){   // default: wettest window in the newest run
+    let best=null; latest.stats.forEach(s=>{ if(s.mean!=null && (!best || s.mean>best.mean)) best=s; });
+    TREND.sel = best ? latest.init.getTime()+best.f*3600e3 : vts[0];
+  }
+  const W=1200, L=112, R=78, PW=W-L-R, nR=runs.length, rowH=nR>14?14:17, top=6;
+  const t0=vts[0]-H6/2, t1=vts[vts.length-1]+H6/2;
+  const X=t=>L+(t-t0)/(t1-t0)*PW, cw=PW*H6/(t1-t0);
+  const gridH=nR*rowH, axY=top+gridH, H=axY+60;
+  const svg=$("trend"); svg.innerHTML=""; svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const g=el("g",{},svg);
+  for(let t=Math.ceil(t0/86400e3)*86400e3; t<=t1; t+=86400e3) el("line",{x1:X(t),x2:X(t),y1:top,y2:axY,stroke:"#e3e7ec"},g);
+  runs.forEach((r,k)=>{
+    const y=top+(nR-1-k)*rowH;
+    const lab=el("text",{x:L-6,y:y+rowH/2+3.5,"text-anchor":"end","font-size":10,fill:k===nR-1?"#1b1f24":"#4a5360","font-weight":k===nR-1?600:400},g);
+    lab.textContent=runShort(r.init);
+    r.stats.forEach(s=>{
+      const v=statVal(s,key), c=isP?probColor(v):qpfColor(v); if(!c) return;
+      const t=r.init.getTime()+s.f*3600e3;
+      el("rect",{x:X(t)-cw/2+0.5,y:y+0.5,width:cw-1,height:rowH-1,fill:c},g);
+      if(showVals){ const tx=el("text",{x:X(t),y:y+rowH/2+3,"text-anchor":"middle","font-size":7.6,fill:inkOn(c)},g);
+        tx.textContent=isP?Math.round(v*100):cellText(v); }
+    });
+  });
+  el("rect",{x:L,y:top,width:PW,height:gridH,fill:"none",stroke:"#c9ced6"},g);
+  el("rect",{x:X(TREND.sel)-cw/2,y:top-1,width:cw,height:gridH+2,fill:"none",stroke:"#1b1f24","stroke-width":1.6,rx:1.5},g);
+  // x axis
+  for(let t=Math.ceil(vts[0]/(12*3600e3))*12*3600e3; t<=t1; t+=12*3600e3){
+    const d=new Date(t), x=X(t);
+    el("line",{x1:x,x2:x,y1:axY,y2:axY+4,stroke:"#9aa3ad"},g);
+    const tx=el("text",{x:x+3,y:axY+7,"font-size":9,fill:"#4a5360","text-anchor":"end",transform:`rotate(-90 ${x+3} ${axY+7})`},g);
+    tx.textContent=`${pad2(d.getUTCDate())}-${pad2(d.getUTCHours())}z`;
+    if(d.getUTCHours()===12){ const w=el("text",{x,y:axY+54,"font-size":10.5,"text-anchor":"middle",fill:"#1b1f24","font-weight":600},g); w.textContent=DOW[d.getUTCDay()]; }
+  }
+  // hover + click
+  const hit=el("rect",{x:L,y:top,width:PW,height:gridH,fill:"transparent",style:"cursor:pointer"},g);
+  const toSvg=e=>{ const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  const colAt=x=>{ const t=t0+(x-L)/PW*(t1-t0); let best=null,bd=1e18; vts.forEach(v=>{ const dd=Math.abs(v-t); if(dd<bd){bd=dd;best=v;} }); return best; };
+  hit.addEventListener("mousemove",e=>{
+    const p=toSvg(e), t=colAt(p.x), k=nR-1-Math.floor((p.y-top)/rowH); const r=runs[k]; if(!r){ tipHide(); return; }
+    const s=r.stats.find(z=>r.init.getTime()+z.f*3600e3===t);
+    const end=new Date(t), start=new Date(t-86400e3);
+    if(!s){ tipShow(`<h4>${esc(runShort(r.init))} run</h4>No forecast for the 24 h ending ${vtLabel(end)}`,e); return; }
+    const prev=runs[k-1] && runs[k-1].stats.find(z=>runs[k-1].init.getTime()+z.f*3600e3===t);
+    const v=statVal(s,key), pv=prev?statVal(prev,key):null;
+    const fmtS=x=>x==null?"–":isP?Math.round(x*100)+"%":x.toFixed(2)+'"';
+    const chg=pv==null||v==null?"":` <span style="color:#7a8491">(${isP?((v-pv)*100>=0?"+":"")+Math.round((v-pv)*100)+" pts":((v-pv)>=0?"+":"")+(v-pv).toFixed(2)+'"'} vs previous run)</span>`;
+    tipShow(`<h4>${esc(runShort(r.init))} run • F${String(s.f).padStart(3,"0")}</h4><div style="color:#7a8491;margin-bottom:3px">24 h ending ${vtLabel(end)} (from ${vtLabel(start)})</div>
+      <div style="margin-bottom:3px">${esc($("trendStat").selectedOptions[0].text)}: <b>${fmtS(v)}</b>${chg}</div>${statsTable(s)}`,e);
+  });
+  hit.addEventListener("mouseleave",tipHide);
+  hit.addEventListener("click",e=>{ TREND.sel=colAt(toSvg(e).x); renderTrend(); });
+  renderDprog();
+}
+
+function renderDprog(){
+  const runs=TREND.runs, t=TREND.sel; const end=new Date(t), start=new Date(t-86400e3);
+  const pts=runs.map(r=>({r, s:r.stats.find(z=>r.init.getTime()+z.f*3600e3===t)})).filter(o=>o.s && o.s.n);
+  $("dprogTitle").textContent=`How each run forecast the 24 h ending ${vtLabel(end)} (${vtLabel(start)} → ${vtLabel(end)})`;
+  const W=1200, L=112, R=78, PW=W-L-R, top=10, bxH=210, axY=top+bxH, H=axY+34;
+  const svg=$("dprog"); svg.innerHTML=""; svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const g=el("g",{},svg);
+  if(!pts.length){ const tx=el("text",{x:W/2,y:H/2,"text-anchor":"middle","font-size":12,fill:"#7a8491"},g); tx.textContent="No run covers this window."; return; }
+  const n=pts.length, step=PW/Math.max(n,1), X=i=>L+step*(i+0.5);
+  const maxV=Math.max(0.5,...pts.map(o=>o.s.max||0)), ys=maxV>4?1:maxV>2?0.5:maxV>1?0.25:0.1, yMax=Math.ceil(maxV/ys)*ys;
+  const Y=v=>axY-(v/yMax)*bxH;
+  for(let v=0; v<=yMax+1e-9; v+=ys){ el("line",{x1:L,x2:L+PW,y1:Y(v),y2:Y(v),stroke:v===0?"#9aa3ad":"#eceff3"},g);
+    const tx=el("text",{x:L-6,y:Y(v)+3.5,"text-anchor":"end","font-size":10,fill:"#4a5360"},g); tx.textContent=String(+v.toFixed(2)); }
+  const yl=el("text",{x:12,y:top+bxH/2,"text-anchor":"middle","font-size":10.5,fill:"#4a5360",transform:`rotate(-90 12 ${top+bxH/2})`},g); yl.textContent="24-h QPF (in)";
+  const bw=Math.min(28,step*0.5);
+  pts.forEach(({r,s},i)=>{ const x=X(i);
+    if(s.max>=0.01){
+      el("line",{x1:x,x2:x,y1:Y(s.max),y2:Y(s.p75),stroke:"#5b6570"},g); el("line",{x1:x,x2:x,y1:Y(s.p25),y2:Y(s.min),stroke:"#5b6570"},g);
+      el("line",{x1:x-bw/4,x2:x+bw/4,y1:Y(s.max),y2:Y(s.max),stroke:"#5b6570"},g);
+      el("rect",{x:x-bw/2,y:Y(s.p75),width:bw,height:Math.max(1,Y(s.p25)-Y(s.p75)),fill:"#b9cbe3",stroke:"#5b6570","stroke-width":0.8,rx:1.5},g);
+      el("line",{x1:x-bw/2,x2:x+bw/2,y1:Y(s.med),y2:Y(s.med),stroke:"#1b1f24","stroke-width":1.4},g);
+    }
+    const lab=el("text",{x,y:axY+14,"text-anchor":"middle","font-size":n>16?8.5:10,fill:"#4a5360"},g); lab.textContent=`${pad2(r.init.getUTCHours())}Z ${r.init.getUTCMonth()+1}/${r.init.getUTCDate()}`;
+  });
+  const line=(k,col)=>{ const ok=pts.map((o,i)=>({i,v:o.s[k]})).filter(o=>o.v!=null); if(!ok.length) return;
+    el("polyline",{points:ok.map(o=>`${X(o.i)},${Y(o.v)}`).join(" "),fill:"none",stroke:col,"stroke-width":2},g);
+    ok.forEach(o=>el("circle",{cx:X(o.i),cy:Y(o.v),r:3,fill:col,stroke:"#fff","stroke-width":1},g)); };
+  line("mean","#178a2a"); if(pts.some(o=>o.s.ctrl!=null)) line("ctrl","#1f4fd1");
+  const lx=el("text",{x:L,y:axY+30,"font-size":10,fill:"#7a8491"},g); lx.textContent="Run (oldest → newest)";
+  el("rect",{x:L,y:top,width:PW,height:bxH,fill:"none",stroke:"#c9ced6"},g);
+  const hit=el("rect",{x:L,y:top,width:PW,height:bxH+20,fill:"transparent"},g);
+  hit.addEventListener("mousemove",e=>{ const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; const q=p.matrixTransform(svg.getScreenCTM().inverse());
+    const i=Math.max(0,Math.min(n-1,Math.floor((q.x-L)/step))); const {r,s}=pts[i];
+    tipShow(`<h4>${esc(runShort(r.init))} run • F${String(s.f).padStart(3,"0")}</h4>${statsTable(s)}`,e); });
+  hit.addEventListener("mouseleave",tipHide);
+}
+
 /* ---------------- loading ---------------- */
 let MANIFEST=null, RUNS=[];
 const DOWS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
@@ -414,6 +574,7 @@ async function load(i){
   DATA = src.synthetic ? synthetic(src.synthetic) : await r.json();
   const a=$("csv"); if(src.csv){ a.href=src.csv; a.hidden=false; } else a.hidden=true;
   pinned=[]; render();
+  loadTrend();
   try{ history.replaceState(null,"",`#${$("site").value||"synthetic"}`); }catch(e){}
 }
 async function safeLoad(i){ try{ await load(i); }catch(err){ document.querySelector(".card").innerHTML=`<p style="padding:12px">Could not load data: ${esc(err)}</p>`; } }
@@ -433,10 +594,12 @@ async function safeLoad(i){ try{ await load(i); }catch(err){ document.querySelec
   if(!MANIFEST) $("model").innerHTML=RUNS.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join("");
   $("model").onchange=e=>safeLoad(+e.target.value);
   $("sort").onchange=()=>render();
-  $("vals").onchange=()=>render();
+  $("vals").onchange=()=>{ render(); renderTrend(); };
+  $("trendStat").onchange=()=>renderTrend();
   await safeLoad(0);
 })();
 </script>
 </body>
 </html>
+
 
