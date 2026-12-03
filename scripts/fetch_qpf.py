@@ -26,6 +26,7 @@ import logging
 import re
 import sys
 import threading
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -40,17 +41,20 @@ UTC = dt.timezone.utc
 M_TO_IN = 39.37007874
 MM_TO_IN = 1 / 25.4
 MODEL_ORDER = {"ecmwf": 0, "gefs": 1}
+RETRY_PAUSE = 60  # seconds before the second attempt at failed downloads
 
 
 # --------------------------------------------------------------------------- HTTP
 class Http:
     """requests session with retries, existence checks and coalesced byte-range reads."""
+    BACKOFF = 3.0  # seconds; waits grow 3, 6, 12, 24, 48 (capped at 60) and honour Retry-After
 
     def __init__(self, workers: int, timeout: int = 90):
         self.timeout = timeout
         self.s = requests.Session()
-        retry = Retry(total=4, backoff_factor=2, status_forcelist=(429, 500, 502, 503, 504),
-                      allowed_methods=("GET", "HEAD"))
+        retry = Retry(total=6, backoff_factor=self.BACKOFF, backoff_max=60,
+                      status_forcelist=(429, 500, 502, 503, 504),
+                      allowed_methods=("GET", "HEAD"), respect_retry_after_header=True)
         adapter = HTTPAdapter(max_retries=retry, pool_connections=workers * 2, pool_maxsize=workers * 2)
         self.s.mount("https://", adapter)
         self.s.mount("http://", adapter)
@@ -128,7 +132,22 @@ def point_values(msg: bytes, sites: list[dict], method: str) -> list[tuple]:
 
 
 # --------------------------------------------------------------------------- models
-class Ecmwf:
+class _Model:
+    def fetch(self, http, init, task, sites, method):
+        """Try each mirror in turn; a throttled or failing mirror falls through to the next."""
+        last = None
+        for base in self.bases:
+            try:
+                recs = self._fetch_from(http, base, init, task, sites, method)
+                if recs is not None:
+                    return recs
+            except Exception as e:  # noqa: BLE001
+                last = e
+                log.debug("%s %s from %s failed: %s", self.name, task, base, e)
+        raise last or FileNotFoundError(f"{self.name} {task} not found on any source")
+
+
+class Ecmwf(_Model):
     """ECMWF IFS ENS open data: one file per step holding all 51 members; tp is metres
     accumulated from the start of the run."""
     key, name = "ecmwf", "ECMWF ENS"
@@ -137,6 +156,7 @@ class Ecmwf:
     def __init__(self, cfg: dict):
         self.res = cfg.get("resolution", "0p25")
         self.cycles = cfg.get("cycles", [0, 12])
+        self.workers = int(cfg.get("workers", 2))  # ECMWF's mirrors throttle parallel range reads
         self.bases = cfg.get("bases", ["https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
                                        "https://data.ecmwf.int/forecasts"])
         self.res_label = self.res.replace("p", ".") + "°"
@@ -156,33 +176,31 @@ class Ecmwf:
     def extra_tasks(self, bins, max_h):
         return []
 
-    def fetch(self, http, init, step, sites, method):
-        for base in self.bases:
-            url = f"{base}/{self._path(init, step)}"
-            idx = http.text(url + ".index")
-            if idx is None:
+    def _fetch_from(self, http, base, init, step, sites, method):
+        url = f"{base}/{self._path(init, step)}"
+        idx = http.text(url + ".index")
+        if idx is None:
+            return None
+        spans = []
+        for line in idx.splitlines():
+            if not line.strip():
                 continue
-            spans = []
-            for line in idx.splitlines():
-                if not line.strip():
-                    continue
-                j = json.loads(line)
-                if j.get("param") != "tp" or j.get("type") not in ("cf", "pf"):
-                    continue
-                mem = 0 if j["type"] == "cf" else int(j["number"])
-                off, length = int(j["_offset"]), int(j["_length"])
-                spans.append((mem, off, off + length - 1))
-            if not spans:
-                raise RuntimeError(f"no tp messages listed in {url}.index")
-            recs = []
-            for mem, msg in http.ranges(url + ".grib2", spans).items():
-                for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
-                    recs.append((mem, si, 0, step, None if v is None else v * M_TO_IN, glat, glon))
-            return recs
-        raise FileNotFoundError(f"step {step}h not found on any ECMWF source")
+            j = json.loads(line)
+            if j.get("param") != "tp" or j.get("type") not in ("cf", "pf"):
+                continue
+            mem = 0 if j["type"] == "cf" else int(j["number"])
+            off, length = int(j["_offset"]), int(j["_length"])
+            spans.append((mem, off, off + length - 1))
+        if not spans:
+            raise RuntimeError(f"no tp messages listed in {url}.index")
+        recs = []
+        for mem, msg in http.ranges(url + ".grib2", spans).items():
+            for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
+                recs.append((mem, si, 0, step, None if v is None else v * M_TO_IN, glat, glon))
+        return recs
 
 
-class Gefs:
+class Gefs(_Model):
     """NOAA GEFS on AWS (NODD): one file per member per forecast hour. APCP comes in
     accumulation buckets whose window is read from each .idx line."""
     key, name = "gefs", "GEFS"
@@ -191,6 +209,7 @@ class Gefs:
     def __init__(self, cfg: dict):
         self.cycles = cfg.get("cycles", [0, 6, 12, 18])
         self.members = int(cfg.get("members", 31))
+        self.workers = int(cfg.get("workers", 8))
         self.bases = cfg.get("bases", ["https://noaa-gefs-pds.s3.amazonaws.com",
                                        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod"])
         self.res_label = "0.25° (0.5° after 240 h)"
@@ -218,35 +237,33 @@ class Gefs:
                     need.add((mem, h - 3))
         return sorted(need, key=lambda t: (t[1], t[0]))
 
-    def fetch(self, http, init, task, sites, method):
+    def _fetch_from(self, http, base, init, task, sites, method):
         mem, f = task
-        for base in self.bases:
-            url = f"{base}/{self._path(init, mem, f)}"
-            idx = http.text(url + ".idx")
-            if idx is None:
+        url = f"{base}/{self._path(init, mem, f)}"
+        idx = http.text(url + ".idx")
+        if idx is None:
+            return None
+        lines = [ln for ln in idx.splitlines() if ln.strip()]
+        spans, windows = [], {}
+        for i, ln in enumerate(lines):
+            if ":APCP:surface:" not in ln:
                 continue
-            lines = [ln for ln in idx.splitlines() if ln.strip()]
-            spans, windows = [], {}
-            for i, ln in enumerate(lines):
-                if ":APCP:surface:" not in ln:
-                    continue
-                m = re.search(r"(\d+)-(\d+) hour acc", ln)
-                if not m:
-                    log.warning("cannot read accumulation window: %s", ln)
-                    continue
-                start = int(ln.split(":")[1])
-                end = int(lines[i + 1].split(":")[1]) - 1 if i + 1 < len(lines) else None
-                spans.append((i, start, end))
-                windows[i] = (int(m.group(1)), int(m.group(2)))
-            if not spans:
-                raise RuntimeError(f"no APCP in {url}.idx")
-            recs = []
-            for key, msg in http.ranges(url, spans).items():
-                a, b = windows[key]
-                for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
-                    recs.append((mem, si, a, b, None if v is None else v * MM_TO_IN, glat, glon))
-            return recs
-        raise FileNotFoundError(f"member {mem} f{f:03d} not found on any GEFS source")
+            m = re.search(r"(\d+)-(\d+) hour acc", ln)
+            if not m:
+                log.warning("cannot read accumulation window: %s", ln)
+                continue
+            start = int(ln.split(":")[1])
+            end = int(lines[i + 1].split(":")[1]) - 1 if i + 1 < len(lines) else None
+            spans.append((i, start, end))
+            windows[i] = (int(m.group(1)), int(m.group(2)))
+        if not spans:
+            raise RuntimeError(f"no APCP in {url}.idx")
+        recs = []
+        for key, msg in http.ranges(url, spans).items():
+            a, b = windows[key]
+            for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
+                recs.append((mem, si, a, b, None if v is None else v * MM_TO_IN, glat, glon))
+        return recs
 
 
 MODELS = {"ecmwf": Ecmwf, "gefs": Gefs}
@@ -295,15 +312,19 @@ def pick_init(model, http, now, cap, lookback_h=72):
 def extract(model, http, init, sites, method, max_h, workers):
     acc = defaultdict(dict)  # (member, site_index) -> {(a, b): inches}
     grid = {}
-    failed = []
+    failed, missing = [], []
 
-    def execute(tasks):
-        with ThreadPoolExecutor(workers) as ex:
+    def execute(tasks, nworkers=workers):
+        with ThreadPoolExecutor(nworkers) as ex:
             futs = {ex.submit(model.fetch, http, init, t, sites, method): t for t in tasks}
             for k, fu in enumerate(as_completed(futs), 1):
                 t = futs[fu]
                 try:
                     recs = fu.result()
+                except FileNotFoundError as e:  # not published: retrying will not help
+                    log.warning("%s: %s", model.name, e)
+                    missing.append(t)
+                    continue
                 except Exception as e:  # keep going; gaps show up as blank cells
                     log.warning("%s task %s failed: %s", model.name, t, e)
                     failed.append(t)
@@ -316,13 +337,18 @@ def extract(model, http, init, sites, method, max_h, workers):
                     log.info("%s: %d/%d files", model.name, k, len(tasks))
 
     execute(model.tasks(init, max_h))
+    if failed:
+        retry, failed[:] = list(failed), []
+        log.info("retrying %d failed downloads in %d s with fewer connections", len(retry), RETRY_PAUSE)
+        time.sleep(RETRY_PAUSE)
+        execute(retry, max(1, workers // 2))
     bins = {key: six_hour_bins(a, max_h) for key, a in acc.items()}
     extra = model.extra_tasks(bins, max_h)
     if extra:
         log.info("fetching %d extra files to fill accumulation gaps", len(extra))
         execute(extra)
         bins = {key: six_hour_bins(a, max_h) for key, a in acc.items()}
-    return bins, grid, failed
+    return bins, grid, failed + missing
 
 
 def write_outputs(model, init, sites, bins, grid, method, max_h, out_dir: Path):
@@ -396,7 +422,7 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="reprocess even if output exists")
     ap.add_argument("--config", default=str(ROOT / "config.json"))
     ap.add_argument("--out", default=str(ROOT / "docs" / "data"))
-    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--workers", type=int, help="parallel downloads (default: per model, ECMWF 2, GEFS 8)")
     ap.add_argument("--max-hours", type=int, help="override forecast length (multiple of 6)")
     ap.add_argument("--method", choices=["nearest", "idw4"], help="override config point method")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -417,7 +443,8 @@ def main(argv=None):
     cap = a.max_hours or int(cfg.get("max_hours", 360))
     model = MODELS[a.model](cfg.get("models", {}).get(a.model, {}))
     out_dir = Path(a.out)
-    http = Http(a.workers)
+    workers = a.workers or model.workers
+    http = Http(workers)
 
     if a.init:
         init = dt.datetime.strptime(a.init, "%Y%m%d%H").replace(tzinfo=UTC)
@@ -435,7 +462,7 @@ def main(argv=None):
 
     log.info("%s %s: extracting %d sites to F%03d (%s)", model.name, f"{init:%Y%m%d%H}",
              len(sites), max_h, method)
-    bins, grid, failed = extract(model, http, init, sites, method, max_h, a.workers)
+    bins, grid, failed = extract(model, http, init, sites, method, max_h, workers)
     if not bins:
         log.error("nothing downloaded")
         return 1
@@ -450,3 +477,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
