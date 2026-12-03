@@ -1,0 +1,67 @@
+{
+ "updated": "2026-12-03T15:30:52Z",
+ "sites": [
+  {
+   "id": "KRDU",
+   "name": "Raleigh Durham Int'l Airport"
+  },
+  {
+   "id": "KGSO",
+   "name": "Piedmont Triad Int'l Airport"
+  },
+  {
+   "id": "KFAY",
+   "name": "Fayetteville Regional Airport"
+  }
+ ],
+ "runs": {
+  "KRDU": [
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
+    "init": "2026-12-03T00:00:00Z",
+    "file": "data/KRDU/ecmwf_2026120300.json",
+    "csv": "data/KRDU/ecmwf_2026120300.csv"
+   },
+   {
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-03T06:00:00Z",
+    "file": "data/KRDU/gefs_2026120306.json",
+    "csv": "data/KRDU/gefs_2026120306.csv"
+   }
+  ],
+  "KGSO": [
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
+    "init": "2026-12-03T00:00:00Z",
+    "file": "data/KGSO/ecmwf_2026120300.json",
+    "csv": "data/KGSO/ecmwf_2026120300.csv"
+   },
+   {
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-03T06:00:00Z",
+    "file": "data/KGSO/gefs_2026120306.json",
+    "csv": "data/KGSO/gefs_2026120306.csv"
+   }
+  ],
+  "KFAY": [
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
+    "init": "2026-12-03T00:00:00Z",
+    "file": "data/KFAY/ecmwf_2026120300.json",
+    "csv": "data/KFAY/ecmwf_2026120300.csv"
+   },
+   {
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-03T06:00:00Z",
+    "file": "data/KFAY/gefs_2026120306.json",
+    "csv": "data/KFAY/gefs_2026120306.csv"
+   }
+  ]
+ }
+}
