@@ -1,0 +1,28 @@
+{
+  "sites": [
+    {"id": "KRDU", "name": "Raleigh Durham Int'l Airport", "lat": 35.8776, "lon": -78.7875, "elev_ft": 435},
+    {"id": "KGSO", "name": "Piedmont Triad Int'l Airport", "lat": 36.0978, "lon": -79.9373, "elev_ft": 925},
+    {"id": "KFAY", "name": "Fayetteville Regional Airport", "lat": 34.9912, "lon": -78.8803, "elev_ft": 189}
+  ],
+  "method": "nearest",
+  "max_hours": 360,
+  "keep_days": 5,
+  "models": {
+    "ecmwf": {
+      "resolution": "0p25",
+      "cycles": [0, 12],
+      "bases": [
+        "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+        "https://data.ecmwf.int/forecasts"
+      ]
+    },
+    "gefs": {
+      "cycles": [0, 6, 12, 18],
+      "members": 31,
+      "bases": [
+        "https://noaa-gefs-pds.s3.amazonaws.com",
+        "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod"
+      ]
+    }
+  }
+}

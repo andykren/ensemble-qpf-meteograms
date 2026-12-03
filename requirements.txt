@@ -1,0 +1,3 @@
+requests>=2.31
+eccodes>=2.38   # pulls in the eccodeslib binary wheel, so no system ecCodes install is needed
+numpy>=1.24

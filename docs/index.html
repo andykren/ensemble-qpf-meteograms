@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ensemble 24-hr QPF Chiclets – KRDU</title>
+<!--
+  Ensemble 24-hour QPF chiclet + box-and-whisker meteogram (prototype).
+
+  DATA
+  ----
+  The page reads data/manifest.json (written by scripts/fetch_qpf.py) and offers every
+  site and run listed there. Opened without it (e.g. straight from disk) it falls back
+  to built-in SYNTHETIC data. A single file can also be shown with
+      index.html?data=data/KRDU/ecmwf_2026120300.json
+  Expected JSON:
+  {
+    "model": "ECMWF ENS", "resolution": "0.25°", "init": "2026-12-03T00:00:00Z", "units": "in",
+    "site": {"id":"KRDU","name":"Raleigh Durham Int'l Airport","lat":35.8776,"lon":-78.7875,"elev_ft":435},
+    "grid": {"lat":35.75,"lon":-78.75,"method":"nearest"},
+    "fhours": [24,30,36,...,360],                 // end of each 24-h window, hours after init
+    "members": [ {"id":"c00","qpf24":[...]},       // control first, same length as fhours
+                 {"id":"01","qpf24":[...]}, ... ]
+  }
+-->
+<style>
+  :root{
+    --ink:#1b1f24; --ink2:#4a5360; --muted:#7a8491; --rule:#d9dde3; --grid:#eceff3;
+    --surface:#ffffff; --page:#f5f6f8; --ctrl:#1f4fd1; --mean:#178a2a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--page);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  .wrap{max-width:1240px;margin:0 auto;padding:16px}
+  header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:10px}
+  h1{font-size:18px;margin:0 0 2px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logos{display:flex;gap:8px;flex:none}
+  .logos img{height:62px;width:auto;display:block}
+  .office{text-align:right;font-size:13px;color:var(--ink2);line-height:1.35}
+  .office b{color:var(--ink);font-size:15px}
+  .exp{display:inline-block;margin-top:2px;font-size:11px;font-weight:600;color:#8a1c1c}
+  @media(max-width:700px){.office{text-align:left}.logos img{height:44px}}
+  .meta{color:var(--ink2);font-size:13px}
+  .meta b{color:var(--ink)}
+  .badge{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.03em;padding:2px 7px;border-radius:10px;background:#fff3cd;color:#7a5a00;border:1px solid #f0dc9a;margin-left:6px;vertical-align:2px}
+  .controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:8px 12px;margin-bottom:10px}
+  .controls label{font-size:13px;color:var(--ink2);display:flex;align-items:center;gap:6px}
+  select{font:inherit;font-size:13px;padding:3px 6px;border:1px solid var(--rule);border-radius:5px;background:#fff}
+  .pins{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--rule);border-radius:12px;padding:1px 8px 1px 6px;background:#fff;color:var(--ink);font-size:12px;cursor:pointer}
+  .chip i{width:14px;height:3px;border-radius:2px;display:inline-block}
+  .card{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:6px 6px 2px}
+  svg{display:block;width:100%;height:auto;user-select:none}
+  .tip{position:fixed;pointer-events:none;background:#fff;border:1px solid #c9ced6;border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.12);padding:7px 10px;font-size:12px;line-height:1.45;z-index:10;display:none;min-width:170px}
+  .tip h4{margin:0 0 3px;font-size:12px}
+  .tip table{border-collapse:collapse}
+  .tip td{padding:0 8px 0 0}
+  .tip td.v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;padding-right:0}
+  .tip .sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:4px;border:1px solid rgba(0,0,0,.15)}
+  footer{color:var(--muted);font-size:11.5px;margin-top:8px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  details{margin-top:10px;background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:6px 12px}
+  details summary{cursor:pointer;font-size:13px;color:var(--ink2)}
+  .tbl{overflow:auto;max-height:340px;margin-top:6px}
+  .tbl table{border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+  .tbl th,.tbl td{border-bottom:1px solid var(--grid);padding:2px 8px;text-align:right;white-space:nowrap}
+  .tbl th{position:sticky;top:0;background:#fff;color:var(--ink2)}
+  text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+    <div class="logos"><img alt="NOAA" src="img/noaa.png"><img alt="National Weather Service" src="img/nws.png"></div>
+    <div>
+      <h1 id="title">Ensemble 24-Hour QPF (inches)</h1>
+      <div class="meta" id="meta"></div>
+      <div class="meta" id="gridmeta"></div>
+    </div>
+    </div>
+    <div class="office">National Weather Service<br><b>Raleigh, NC</b><br><span class="exp">Experimental product</span></div>
+  </header>
+
+  <div class="controls">
+    <label id="siteWrap" hidden>Site <select id="site"></select></label>
+    <label>Run <select id="model"></select></label>
+    <label>Sort rows <select id="sort">
+      <option value="member">By member number</option>
+      <option value="total">By run total</option>
+    </select></label>
+    <label><input type="checkbox" id="vals" checked> Cell values</label>
+    <div class="pins" id="pins">Click a row to overlay that member on the meteogram.</div>
+  </div>
+
+  <div class="card"><svg id="chart" role="img" aria-label="Ensemble 24-hour QPF chiclet chart and box plot meteogram"></svg></div>
+
+  <footer>
+    <span><span id="credit"></span> <a id="csv" hidden>Download CSV</a></span>
+    <span>Each cell is the 24-h total ending at that time. Boxes: 25th–75th pct, line = median, whiskers = min–max.</span>
+  </footer>
+
+  <details>
+    <summary>Table view (ensemble statistics by window)</summary>
+    <div class="tbl" id="table"></div>
+  </details>
+</div>
+<div class="tip" id="tip"></div>
+
+<script>
+/* ---------------- configuration ---------------- */
+// Used only when data/manifest.json cannot be loaded
+const SYNTH_SOURCES = [
+  {label:"ECMWF ENS (51) – synthetic", synthetic:{model:"ECMWF ENS", res:"0.25°", n:51, seed:7}},
+  {label:"GEFS (31) – synthetic",      synthetic:{model:"GEFS",      res:"0.25°", n:31, seed:21}},
+];
+
+// NWS/NOAA WPC QPF color scale (inches): lower bound of each bin
+const QPF_BINS = [
+  [0.01,"#7fff00"],[0.10,"#00cd00"],[0.25,"#008b00"],[0.50,"#104e8b"],[0.75,"#1e90ff"],
+  [1.00,"#00b2ee"],[1.25,"#00eeee"],[1.50,"#8968cd"],[1.75,"#912cee"],[2.00,"#8b008b"],
+  [2.50,"#8b0000"],[3.00,"#cd0000"],[4.00,"#ee4000"],[5.00,"#ff7f00"],[7.00,"#cd8500"],
+  [10.0,"#ffd700"],[15.0,"#ffff00"],[20.0,"#ffaeb9"]
+];
+const PROB_THRESH = [0.25, 0.5, 1.0];
+const PIN_COLORS = ["#7b3fc4","#d06a00","#00a0b0","#9c2f5a"]; // CVD-validated, fixed order
+
+/* ---------------- helpers ---------------- */
+const $ = id => document.getElementById(id);
+const esc = v => String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const SVGNS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent){ const e=document.createElementNS(SVGNS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); if(parent) parent.appendChild(e); return e; }
+function qpfColor(v){ if(!(v>=0.01)) return null; let c=QPF_BINS[0][1]; for(const [t,col] of QPF_BINS){ if(v>=t) c=col; else break; } return c; }
+function lum(hex){ const n=parseInt(hex.slice(1),16); const f=x=>{x/=255;return x<=.03928?x/12.92:Math.pow((x+.055)/1.055,2.4)}; return .2126*f(n>>16)+.7152*f(n>>8&255)+.0722*f(n&255); }
+function inkOn(hex){ return lum(hex) > 0.28 ? "#111" : "#fff"; }
+function fmt(v){ return v==null?"–":v.toFixed(2)+'"'; }
+function cellText(v){ return v<0.05 ? "0" : (v<10 ? v.toFixed(1).replace(/\.0$/,"") : v.toFixed(0)); }
+function pct(sorted,p){ const i=(sorted.length-1)*p, lo=Math.floor(i), hi=Math.ceil(i); return sorted[lo]+(sorted[hi]-sorted[lo])*(i-lo); }
+const DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function vt(init,f){ return new Date(init.getTime()+f*3600e3); }
+function vtLabel(d){ return `${DOW[d.getUTCDay()]} ${d.getUTCMonth()+1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2,"0")}Z`; }
+function pad2(n){ return String(n).padStart(2,"0"); }
+
+/* ---------------- synthetic ensemble ---------------- */
+function synthetic({model,res,n,seed}){
+  let s=seed>>>0; const rnd=()=>{ s|=0; s=s+0x6D2B79F5|0; let t=Math.imul(s^s>>>15,1|s); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; };
+  const gauss=()=>{ let u=0,v=0; while(!u)u=rnd(); while(!v)v=rnd(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); };
+  const init=new Date(Date.UTC(2026,11,3,0));
+  const events=[ // center hour, width (h), median amount, timing sd, amount spread, hit prob
+    {t:40, w:10, a:0.08, sdT:4,  sig:0.7, p:0.55},
+    {t:102,w:14, a:0.42, sdT:6,  sig:0.45,p:0.92},
+    {t:186,w:14, a:0.70, sdT:10, sig:0.6, p:0.85},
+    {t:255,w:12, a:0.12, sdT:18, sig:0.9, p:0.40},
+    {t:322,w:16, a:0.55, sdT:22, sig:0.85,p:0.70},
+  ];
+  const fh=[]; for(let f=24;f<=360;f+=6) fh.push(f);
+  const members=[];
+  for(let m=0;m<n;m++){
+    const p6=new Array(61).fill(0); // 6-h bins ending at 6k
+    for(const e of events){
+      if(rnd()>e.p) continue;
+      const c=e.t+gauss()*e.sdT*(m===0?0.5:1), amt=e.a*Math.exp(gauss()*e.sig-e.sig*e.sig/2);
+      let w=[],sum=0; for(let k=1;k<=60;k++){ const mid=6*k-3; const x=Math.exp(-0.5*((mid-c)/(e.w/2))**2); w.push(x); sum+=x; }
+      if(sum>0) for(let k=1;k<=60;k++) p6[k]+=amt*w[k-1]/sum;
+    }
+    for(let k=1;k<=60;k++){ if(rnd()<0.04) p6[k]+=rnd()*0.03; }
+    const q=fh.map(f=>{ const k=f/6; return Math.round((p6[k]+p6[k-1]+p6[k-2]+p6[k-3])*100)/100; });
+    members.push({id: m===0?"c00":pad2(m), qpf24:q});
+  }
+  return {model,resolution:res,init:init.toISOString(),units:"in",synthetic:true,
+    site:{id:"KRDU",name:"Raleigh Durham Int'l Airport",lat:35.8776,lon:-78.7875,elev_ft:435},
+    grid:{lat:35.75,lon:-78.75,method:"nearest"},fhours:fh,members};
+}
+
+/* ---------------- state ---------------- */
+let DATA=null, STATS=null, pinned=[];
+const tip=$("tip");
+
+function computeStats(d){
+  return d.fhours.map((f,j)=>{
+    const vals=d.members.map(m=>m.qpf24[j]).filter(v=>v!=null);
+    const s=[...vals].sort((a,b)=>a-b), n=s.length;
+    if(!n) return {f, n, min:null,max:null,p10:null,p25:null,med:null,p75:null,p90:null,mean:null,ctrl:null,prob:PROB_THRESH.map(()=>0)};
+    return {f, n, min:s[0], max:s[n-1], p10:pct(s,.1), p25:pct(s,.25), med:pct(s,.5), p75:pct(s,.75), p90:pct(s,.9),
+      mean:vals.reduce((a,b)=>a+b,0)/n, ctrl:d.members[0].qpf24[j],
+      prob:PROB_THRESH.map(t=>vals.filter(v=>v>=t).length/n)};
+  });
+}
+
+/* ---------------- render ---------------- */
+function render(){
+  const d=DATA, init=new Date(d.init), nM=d.members.length;
+  STATS=computeStats(d);
+  const order=d.members.map((m,i)=>i);
+  if($("sort").value==="total"){
+    const tot=i=>d.members[i].qpf24.filter((_,j)=>d.fhours[j]%24===0).reduce((a,b)=>a+(b||0),0);
+    order.sort((a,b)=>tot(a)-tot(b)); // wettest at top
+  }
+  const showVals=$("vals").checked;
+
+  // header
+  const ini=new Date(d.init);
+  $("title").innerHTML=`${esc(d.model)} ${esc(d.resolution||"")} • Init ${pad2(ini.getUTCHours())}Z ${ini.getUTCDate()} ${ini.toLocaleString("en-US",{month:"short",timeZone:"UTC"})} ${ini.getUTCFullYear()} • 24-Hour QPF (inches)`+(d.synthetic?'<span class="badge">SYNTHETIC DATA</span>':"");
+  $("meta").innerHTML=`<b>${esc(d.site.name)}</b> • ${esc(d.site.id)} [${d.site.lat.toFixed(4)}°N, ${Math.abs(d.site.lon).toFixed(4)}°W, ${d.site.elev_ft} ft]`;
+  $("gridmeta").textContent=d.grid&&d.grid.lat!=null?`Grid point: ${d.grid.lat.toFixed(2)}°N, ${Math.abs(d.grid.lon).toFixed(2)}°W (${d.grid.method})`:"";
+  $("credit").textContent=d.attribution||(d.model.startsWith("ECMWF")?"Based on data and products of the ECMWF (CC-BY-4.0).":d.model.startsWith("GEFS")?"Data: NOAA/NCEP GEFS via NODD.":"");
+
+  // layout
+  const W=1200, L=44, R=78, PW=W-L-R;
+  const rowH = nM>40 ? 11 : 15;
+  const fMin=-3, fMax=d.fhours[d.fhours.length-1]+3;
+  const X=f=>L+(f-fMin)/(fMax-fMin)*PW, cw=X(6)-X(0);
+  const topY=8, chH=nM*rowH;
+  const probY=topY+chH+14, probRowH=14, probH=PROB_THRESH.length*probRowH;
+  const bxY=probY+probH+16, bxH=250;
+  const axY=bxY+bxH;
+  const H=axY+62;
+  const svg=$("chart"); svg.innerHTML=""; svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const g=el("g",{},svg);
+
+  // day separators (00Z) across all panels
+  for(let f=0; f<=fMax; f+=6){
+    const t=vt(init,f);
+    if(t.getUTCHours()===0) el("line",{x1:X(f),x2:X(f),y1:topY,y2:axY,stroke:"#e3e7ec","stroke-width":1},g);
+  }
+
+  // ---- chiclets ----
+  el("rect",{x:L,y:topY,width:PW,height:chH,fill:"none",stroke:"#c9ced6"},g);
+  const rowsG=el("g",{},g);
+  order.forEach((mi,r)=>{
+    const y=topY+chH-(r+1)*rowH; const m=d.members[mi];
+    if(r%2===0 || nM<=31) {
+      const lab=el("text",{x:L-5,y:y+rowH/2+3.5,"text-anchor":"end","font-size":nM>40?9:10.5,fill:"#4a5360"},rowsG);
+      lab.textContent=m.id;
+    }
+    d.fhours.forEach((f,j)=>{
+      const v=m.qpf24[j], c=qpfColor(v); if(!c) return;
+      el("rect",{x:X(f)-cw/2+0.5,y:y+0.5,width:cw-1,height:rowH-1,fill:c},rowsG);
+      if(showVals){
+        const t=el("text",{x:X(f),y:y+rowH/2+3,"text-anchor":"middle","font-size":nM>40?7.4:8.6,fill:inkOn(c),"font-weight":v>=0.5?600:400},rowsG);
+        t.textContent=cellText(v);
+      }
+    });
+  });
+  // pinned member markers on label axis
+  pinned.forEach((mi,k)=>{ const r=order.indexOf(mi); if(r<0) return; const y=topY+chH-(r+1)*rowH;
+    el("rect",{x:L-1.5,y:y+0.5,width:PW+3,height:rowH-1,fill:"none",stroke:PIN_COLORS[k],"stroke-width":1.6,rx:2},g); });
+
+  // ---- probability strip ----
+  const pg=el("g",{},g);
+  PROB_THRESH.forEach((t,i)=>{
+    const y=probY+i*probRowH;
+    const lab=el("text",{x:L-5,y:y+probRowH/2+3.5,"text-anchor":"end","font-size":9.5,fill:"#4a5360"},pg); lab.textContent=`≥${t}"`;
+    STATS.forEach(s=>{
+      const p=s.prob[i]; if(p<=0) return;
+      const c=p<.1?"#e8f0fb":p<.3?"#bcd3f3":p<.5?"#86b0ea":p<.7?"#4f88db":p<.9?"#2563c4":"#123f8c";
+      el("rect",{x:X(s.f)-cw/2+0.5,y:y+0.5,width:cw-1,height:probRowH-1,fill:c},pg);
+      if(showVals && p>=0.05){ const tx=el("text",{x:X(s.f),y:y+probRowH/2+3,"text-anchor":"middle","font-size":7.6,fill:p<.5?"#123":"#fff"},pg); tx.textContent=Math.round(p*100); }
+    });
+  });
+  el("rect",{x:L,y:probY,width:PW,height:probH,fill:"none",stroke:"#c9ced6"},g);
+
+  // ---- box & whisker meteogram ----
+  const maxV=Math.max(0.5,...STATS.map(s=>s.max||0), ...pinned.map(mi=>Math.max(...d.members[mi].qpf24.map(v=>v||0))));
+  const step=maxV>4?1:maxV>2?0.5:maxV>1?0.25:0.1;
+  const yMax=Math.ceil(maxV/step)*step;
+  const Y=v=>bxY+bxH-(v/yMax)*bxH;
+  for(let v=0; v<=yMax+1e-9; v+=step){
+    el("line",{x1:L,x2:L+PW,y1:Y(v),y2:Y(v),stroke:v===0?"#9aa3ad":"#eceff3"},g);
+    const t=el("text",{x:L-6,y:Y(v)+3.5,"text-anchor":"end","font-size":10,fill:"#4a5360"},g); t.textContent=String(+v.toFixed(2));
+  }
+  const yl=el("text",{x:12,y:bxY+bxH/2,"text-anchor":"middle","font-size":10.5,fill:"#4a5360",transform:`rotate(-90 12 ${bxY+bxH/2})`},g); yl.textContent="24-h QPF (in)";
+  const bw=Math.max(4,cw*0.62);
+  STATS.forEach(s=>{
+    if(!(s.max>=0.01)) return;
+    const x=X(s.f);
+    el("line",{x1:x,x2:x,y1:Y(s.max),y2:Y(s.p75),stroke:"#5b6570","stroke-width":1},g);
+    el("line",{x1:x,x2:x,y1:Y(s.p25),y2:Y(s.min),stroke:"#5b6570","stroke-width":1},g);
+    el("line",{x1:x-bw/4,x2:x+bw/4,y1:Y(s.max),y2:Y(s.max),stroke:"#5b6570"},g);
+    el("rect",{x:x-bw/2,y:Y(s.p75),width:bw,height:Math.max(1,Y(s.p25)-Y(s.p75)),fill:"#b9cbe3",stroke:"#5b6570","stroke-width":0.8,rx:1.5},g);
+    el("line",{x1:x-bw/2,x2:x+bw/2,y1:Y(s.med),y2:Y(s.med),stroke:"#1b1f24","stroke-width":1.4},g);
+  });
+  const line=(key,col)=>{ const ok=STATS.filter(s=>s[key]!=null); const pts=ok.map(s=>`${X(s.f)},${Y(s[key])}`).join(" ");
+    el("polyline",{points:pts,fill:"none",stroke:col,"stroke-width":2,"stroke-linejoin":"round"},g);
+    ok.forEach(s=>el("circle",{cx:X(s.f),cy:Y(s[key]),r:2.3,fill:col,stroke:"#fff","stroke-width":0.8},g)); };
+  line("mean","#178a2a"); line("ctrl","#1f4fd1");
+  pinned.forEach((mi,k)=>{ const m=d.members[mi]; const pts=d.fhours.map((f,j)=>m.qpf24[j]==null?null:`${X(f)},${Y(m.qpf24[j])}`).filter(Boolean).join(" ");
+    el("polyline",{points:pts,fill:"none",stroke:PIN_COLORS[k],"stroke-width":2,"stroke-dasharray":"5 3"},g);
+    const j=m.qpf24.indexOf(Math.max(...m.qpf24.map(v=>v||0)));
+    const t=el("text",{x:X(d.fhours[j])+5,y:Y(m.qpf24[j])-5,"font-size":10,"font-weight":600,fill:"#1b1f24"},g); t.textContent="m"+m.id; });
+  el("rect",{x:L,y:bxY,width:PW,height:bxH,fill:"none",stroke:"#c9ced6"},g);
+  // legend
+  const lg=el("g",{transform:`translate(${L+10},${bxY+10})`},g);
+  el("rect",{x:-6,y:-8,width:112,height:44,fill:"#fff",stroke:"#d9dde3",rx:4},lg);
+  [["Control","#1f4fd1"],["Mean","#178a2a"]].forEach(([n,c],i)=>{ el("line",{x1:0,x2:22,y1:6+i*17,y2:6+i*17,stroke:c,"stroke-width":2},lg);
+    el("circle",{cx:11,cy:6+i*17,r:2.6,fill:c},lg); const t=el("text",{x:30,y:10+i*17,"font-size":11,fill:"#1b1f24"},lg); t.textContent=n; });
+
+  // ---- x axis ----
+  let lastDay=null;
+  for(let f=0; f<=fMax-3; f+=12){
+    const t=vt(init,f), x=X(f);
+    el("line",{x1:x,x2:x,y1:axY,y2:axY+4,stroke:"#9aa3ad"},g);
+    const tx=el("text",{x:x+3,y:axY+7,"font-size":9,fill:"#4a5360","text-anchor":"end",transform:`rotate(-90 ${x+3} ${axY+7})`},g);
+    tx.textContent=`${pad2(t.getUTCDate())}-${pad2(t.getUTCHours())}z`;
+  }
+  for(let f=0; f<=fMax-3; f+=24){
+    const t=vt(init,f); const x=X(f+12);
+    if(x>L+PW) continue;
+    const tx=el("text",{x,y:axY+56,"font-size":10.5,"text-anchor":"middle",fill:"#1b1f24","font-weight":600},g); tx.textContent=DOW[t.getUTCDay()];
+  }
+
+  // ---- color bar ----
+  const cbX=W-R+14, cbW=14, cbTop=topY+6, cbH=axY-topY-12, nb=QPF_BINS.length, bh=cbH/nb;
+  QPF_BINS.forEach(([t,c],i)=>{ const y=cbTop+cbH-(i+1)*bh;
+    el("rect",{x:cbX,y,width:cbW,height:bh,fill:c,stroke:"#000","stroke-width":.6},g);
+    const tx=el("text",{x:cbX+cbW+4,y:cbTop+cbH-i*bh+3.5,"font-size":10,fill:"#1b1f24","font-variant-numeric":"tabular-nums"},g); tx.textContent=t.toFixed(2); });
+  const cbl=el("text",{x:cbX,y:cbTop-1,"font-size":9,fill:"#4a5360"},g); cbl.textContent="in";
+
+  // ---- hover layer ----
+  const cross=el("line",{x1:0,x2:0,y1:topY,y2:axY,stroke:"#1b1f24","stroke-width":1,"stroke-dasharray":"3 3",opacity:0,"pointer-events":"none"},g);
+  const rowHi=el("rect",{x:L,y:0,width:PW,height:rowH,fill:"none",stroke:"#1b1f24","stroke-width":1,opacity:0,"pointer-events":"none"},g);
+  const colHi=el("rect",{x:0,y:topY,width:cw,height:chH,fill:"none",stroke:"#1b1f24","stroke-width":1,opacity:0,"pointer-events":"none"},g);
+  const hit=el("rect",{x:L-40,y:topY,width:PW+40,height:axY-topY,fill:"transparent",style:"cursor:crosshair"},g);
+
+  const toSvg=e=>{ const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  const colAt=x=>{ let best=-1,bd=1e9; d.fhours.forEach((f,j)=>{ const dd=Math.abs(X(f)-x); if(dd<bd){bd=dd;best=j;} }); return bd<=cw/2+1?best:-1; };
+  function hide(){ tip.style.display="none"; cross.setAttribute("opacity",0); rowHi.setAttribute("opacity",0); colHi.setAttribute("opacity",0); }
+  function show(html,e){ tip.innerHTML=html; tip.style.display="block";
+    const tw=tip.offsetWidth, th=tip.offsetHeight; let lx=e.clientX+14, ly=e.clientY+14;
+    if(lx+tw>innerWidth-8) lx=e.clientX-tw-14; if(ly+th>innerHeight-8) ly=e.clientY-th-14;
+    tip.style.left=lx+"px"; tip.style.top=ly+"px"; }
+
+  hit.addEventListener("mousemove",e=>{
+    const p=toSvg(e); const j=colAt(p.x);
+    const inChic=p.y>=topY && p.y<topY+chH, r=Math.floor((topY+chH-p.y)/rowH);
+    if(inChic && p.x<L && r>=0 && r<nM){ // label column
+      const mi=order[r]; cross.setAttribute("opacity",0); colHi.setAttribute("opacity",0);
+      rowHi.setAttribute("y",topY+chH-(r+1)*rowH); rowHi.setAttribute("opacity",1);
+      const m=d.members[mi]; const tot=m.qpf24.filter((_,k)=>d.fhours[k]%24===0).reduce((a,b)=>a+(b||0),0);
+      show(`<h4>Member ${esc(m.id)}${mi===0?" (control)":""}</h4>Run total (F${d.fhours[d.fhours.length-1]}): <b>${tot.toFixed(2)}"</b><br>Max 24-h: <b>${Math.max(...m.qpf24.map(v=>v||0)).toFixed(2)}"</b><br><span style="color:#7a8491">Click to ${pinned.includes(mi)?"remove overlay":"overlay on meteogram"}</span>`,e);
+      return;
+    }
+    if(j<0){ hide(); return; }
+    const f=d.fhours[j], s=STATS[j], end=vt(init,f), start=vt(init,f-24);
+    cross.setAttribute("x1",X(f)); cross.setAttribute("x2",X(f)); cross.setAttribute("opacity",.55);
+    const head=`<h4>24 h ending ${vtLabel(end)} (F${String(f).padStart(3,"0")})</h4><div style="color:#7a8491;margin-bottom:3px">${vtLabel(start)} → ${vtLabel(end)}</div>`;
+    if(inChic && r>=0 && r<nM){
+      const mi=order[r], m=d.members[mi], v=m.qpf24[j];
+      rowHi.setAttribute("y",topY+chH-(r+1)*rowH); rowHi.setAttribute("opacity",1); colHi.setAttribute("opacity",0);
+      const rank=v==null?"–":1+d.members.filter(o=>o.qpf24[j]>v).length;
+      const c=qpfColor(v)||"#fff";
+      show(head+`<table><tr><td><span class="sw" style="background:${c}"></span>Member ${esc(m.id)}${mi===0?" (ctrl)":""}</td><td class="v">${fmt(v)}</td></tr>
+        <tr><td>Rank (wettest = 1)</td><td class="v">${rank} / ${nM}</td></tr>
+        <tr><td>Ensemble mean</td><td class="v">${fmt(s.mean)}</td></tr><tr><td>Median</td><td class="v">${fmt(s.med)}</td></tr></table>`,e);
+    } else {
+      rowHi.setAttribute("opacity",0);
+      colHi.setAttribute("x",X(f)-cw/2); colHi.setAttribute("opacity",inChic?1:0);
+      const pins=pinned.map((mi,k)=>`<tr><td><span class="sw" style="background:${PIN_COLORS[k]}"></span>Member ${esc(d.members[mi].id)}</td><td class="v">${fmt(d.members[mi].qpf24[j])}</td></tr>`).join("");
+      show(head+`<table>
+        <tr><td><span class="sw" style="background:#1f4fd1"></span>Control</td><td class="v">${fmt(s.ctrl)}</td></tr>
+        <tr><td><span class="sw" style="background:#178a2a"></span>Mean</td><td class="v">${fmt(s.mean)}</td></tr>${pins}
+        <tr><td>Max</td><td class="v">${fmt(s.max)}</td></tr><tr><td>90th pct</td><td class="v">${fmt(s.p90)}</td></tr>
+        <tr><td>75th pct</td><td class="v">${fmt(s.p75)}</td></tr><tr><td>Median</td><td class="v">${fmt(s.med)}</td></tr>
+        <tr><td>25th pct</td><td class="v">${fmt(s.p25)}</td></tr><tr><td>10th pct</td><td class="v">${fmt(s.p10)}</td></tr>
+        <tr><td>Min</td><td class="v">${fmt(s.min)}</td></tr>
+        ${PROB_THRESH.map((t,i)=>`<tr><td>P(≥${t}")</td><td class="v">${Math.round(s.prob[i]*100)}%</td></tr>`).join("")}</table>`,e);
+    }
+  });
+  hit.addEventListener("mouseleave",hide);
+  hit.addEventListener("click",e=>{
+    const p=toSvg(e); if(!(p.y>=topY && p.y<topY+chH)) return;
+    const r=Math.floor((topY+chH-p.y)/rowH); if(r<0||r>=nM) return; togglePin(order[r]);
+  });
+
+  renderPins(); renderTable();
+}
+
+function togglePin(mi){
+  const i=pinned.indexOf(mi);
+  if(i>=0) pinned.splice(i,1); else { if(pinned.length>=PIN_COLORS.length) pinned.shift(); pinned.push(mi); }
+  render();
+}
+function renderPins(){
+  const box=$("pins");
+  if(!pinned.length){ box.textContent="Click a row to overlay that member on the meteogram."; return; }
+  box.innerHTML="Overlays: "+pinned.map((mi,k)=>`<span class="chip" data-m="${mi}"><i style="background:${PIN_COLORS[k]}"></i>m${esc(DATA.members[mi].id)} ✕</span>`).join("");
+  box.querySelectorAll(".chip").forEach(c=>c.onclick=()=>togglePin(+c.dataset.m));
+}
+function renderTable(){
+  const init=new Date(DATA.init);
+  let h=`<table><tr><th style="text-align:left">24 h ending</th><th>Ctrl</th><th>Mean</th><th>Min</th><th>25th</th><th>Median</th><th>75th</th><th>Max</th>${PROB_THRESH.map(t=>`<th>P≥${t}"</th>`).join("")}</tr>`;
+  STATS.forEach(s=>{ h+=`<tr><td style="text-align:left">${vtLabel(vt(init,s.f))}</td>${[s.ctrl,s.mean,s.min,s.p25,s.med,s.p75,s.max].map(v=>`<td>${v==null?"–":v.toFixed(2)}</td>`).join("")}${s.prob.map(p=>`<td>${Math.round(p*100)}%</td>`).join("")}</tr>`; });
+  $("table").innerHTML=h+"</table>";
+}
+
+/* ---------------- loading ---------------- */
+let MANIFEST=null, RUNS=[];
+const DOWS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function runLabel(r){ const d=new Date(r.init); return `${r.model} • ${pad2(d.getUTCHours())}Z ${DOWS[d.getUTCDay()]} ${d.getUTCMonth()+1}/${d.getUTCDate()}`; }
+function fillRuns(){
+  const site=$("site").value;
+  RUNS=(MANIFEST.runs[site]||[]).map(r=>({label:runLabel(r),url:r.file,csv:r.csv}));
+  if(!RUNS.length) RUNS=[{label:"No runs yet – synthetic",synthetic:SYNTH_SOURCES[0].synthetic}];
+  $("model").innerHTML=RUNS.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join("");
+}
+async function load(i){
+  const src=RUNS[i];
+  const r = src.synthetic ? null : await fetch(src.url,{cache:"no-store"});
+  if(r && !r.ok) throw new Error(`${src.url}: HTTP ${r.status}`);
+  DATA = src.synthetic ? synthetic(src.synthetic) : await r.json();
+  const a=$("csv"); if(src.csv){ a.href=src.csv; a.hidden=false; } else a.hidden=true;
+  pinned=[]; render();
+  try{ history.replaceState(null,"",`#${$("site").value||"synthetic"}`); }catch(e){}
+}
+async function safeLoad(i){ try{ await load(i); }catch(err){ document.querySelector(".card").innerHTML=`<p style="padding:12px">Could not load data: ${esc(err)}</p>`; } }
+(async function main(){
+  const q=new URLSearchParams(location.search).get("data");
+  if(q){ RUNS=[{label:q.split("/").pop(),url:q}]; }
+  else {
+    try{
+      const r=await fetch("data/manifest.json",{cache:"no-store"}); if(!r.ok) throw 0;
+      MANIFEST=await r.json();
+      $("site").innerHTML=MANIFEST.sites.map(s=>`<option value="${esc(s.id)}">${esc(s.id)} – ${esc(s.name)}</option>`).join("");
+      const want=location.hash.slice(1); if(MANIFEST.sites.some(s=>s.id===want)) $("site").value=want;
+      $("siteWrap").hidden=false; fillRuns();
+      $("site").onchange=()=>{ fillRuns(); safeLoad(0); };
+    }catch(e){ RUNS=SYNTH_SOURCES; }
+  }
+  if(!MANIFEST) $("model").innerHTML=RUNS.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join("");
+  $("model").onchange=e=>safeLoad(+e.target.value);
+  $("sort").onchange=()=>render();
+  $("vals").onchange=()=>render();
+  await safeLoad(0);
+})();
+</script>
+</body>
+</html>
