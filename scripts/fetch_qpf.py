@@ -41,18 +41,18 @@ UTC = dt.timezone.utc
 M_TO_IN = 39.37007874
 MM_TO_IN = 1 / 25.4
 MODEL_ORDER = {"ecmwf": 0, "aifs": 1, "gefs": 2}
-RETRY_PAUSE = 60  # seconds before the second attempt at failed downloads
+RETRY_PAUSE = 30  # seconds before the second attempt at failed downloads
 
 
 # --------------------------------------------------------------------------- HTTP
 class Http:
     """requests session with retries, existence checks and coalesced byte-range reads."""
-    BACKOFF = 3.0  # seconds; waits grow 3, 6, 12, 24, 48 (capped at 60) and honour Retry-After
+    BACKOFF = 1.5  # seconds; waits grow 1.5, 3, 6, 12 (capped at 20) and honour Retry-After
 
     def __init__(self, workers: int, timeout: int = 90):
         self.timeout = timeout
         self.s = requests.Session()
-        retry = Retry(total=6, backoff_factor=self.BACKOFF, backoff_max=60,
+        retry = Retry(total=5, backoff_factor=self.BACKOFF, backoff_max=20,
                       status_forcelist=(429, 500, 502, 503, 504),
                       allowed_methods=("GET", "HEAD"), respect_retry_after_header=True)
         adapter = HTTPAdapter(max_retries=retry, pool_connections=workers * 2, pool_maxsize=workers * 2)
@@ -179,7 +179,7 @@ class Ecmwf(_Model):
     def __init__(self, cfg: dict):
         self.res = cfg.get("resolution", "0p25")
         self.cycles = cfg.get("cycles", [0, 12])
-        self.workers = int(cfg.get("workers", 2))  # ECMWF's mirrors throttle parallel range reads
+        self.workers = int(cfg.get("workers", 6))  # occasional 503s are retried / sent to the other mirror
         self.bases = cfg.get("bases", ["https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
                                        "https://data.ecmwf.int/forecasts"])
         self.res_label = self.res.replace("p", ".") + "°"
@@ -313,7 +313,7 @@ class Aifs(_Model):
 
     def __init__(self, cfg: dict):
         self.cycles = cfg.get("cycles", [0, 6, 12, 18])
-        self.workers = int(cfg.get("workers", 2))
+        self.workers = int(cfg.get("workers", 6))
         self.bases = cfg.get("bases", ["https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
                                        "https://data.ecmwf.int/forecasts"])
         self.res_label = "0.25°"
@@ -437,7 +437,7 @@ def extract(model, http, init, sites, method, max_h, workers):
                     if v is not None:
                         acc[(mem, si)][(a, b)] = v
                     grid[si] = (glat, glon - 360 if glon > 180 else glon)
-                if k % 100 == 0 or k == len(tasks):
+                if k % max(1, len(tasks) // 10) == 0 or k == len(tasks):
                     log.info("%s: %d/%d files", model.name, k, len(tasks))
 
     execute(model.tasks(init, max_h))
@@ -521,7 +521,9 @@ def write_manifest(out_dir: Path, sites, keep_days: float):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", required=True, choices=sorted(MODELS))
+    ap.add_argument("--model", choices=sorted(MODELS))
+    ap.add_argument("--manifest-only", action="store_true",
+                    help="only rebuild docs/data/manifest.json (and prune old runs)")
     ap.add_argument("--init", help="run to process, YYYYMMDDHH (default: newest complete run)")
     ap.add_argument("--force", action="store_true", help="reprocess even if output exists")
     ap.add_argument("--config", default=str(ROOT / "config.json"))
@@ -536,6 +538,13 @@ def main(argv=None):
     if not a.verbose:
         logging.getLogger("urllib3").setLevel(logging.WARNING)
 
+    if a.manifest_only:
+        cfg = json.loads(Path(a.config).read_text())
+        write_manifest(Path(a.out), cfg["sites"], cfg.get("keep_days", 5))
+        log.info("manifest rebuilt")
+        return 0
+    if not a.model:
+        ap.error("--model is required")
     try:
         import eccodes  # noqa: F401
     except Exception as e:
@@ -574,6 +583,7 @@ def main(argv=None):
     write_manifest(out_dir, sites, cfg.get("keep_days", 5))
     for p in written:
         log.info("wrote %s", p.relative_to(out_dir.parent) if out_dir.parent in p.parents else p)
+    log.info("%s finished", model.name)
     if failed:
         log.warning("%d downloads failed", len(failed))
     return 0 if written else 1
