@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 UTC = dt.timezone.utc
 M_TO_IN = 39.37007874
 MM_TO_IN = 1 / 25.4
-MODEL_ORDER = {"ecmwf": 0, "gefs": 1}
+MODEL_ORDER = {"ecmwf": 0, "aifs": 1, "gefs": 2}
 RETRY_PAUSE = 60  # seconds before the second attempt at failed downloads
 
 
@@ -129,6 +129,29 @@ def point_values(msg: bytes, sites: list[dict], method: str) -> list[tuple]:
         finally:
             eccodes.codes_release(gid)
     return out
+
+
+def message_meta(msg: bytes) -> tuple[int, int, str]:
+    """(start_step_h, end_step_h, units) of a GRIB message, read from the message itself."""
+    import eccodes
+
+    with _ec_lock:
+        gid = eccodes.codes_new_from_message(msg)
+        try:
+            eccodes.codes_set(gid, "stepUnits", "h")
+            return (int(eccodes.codes_get(gid, "startStep")), int(eccodes.codes_get(gid, "endStep")),
+                    str(eccodes.codes_get(gid, "units")))
+        finally:
+            eccodes.codes_release(gid)
+
+
+def to_inches(v: float, units: str) -> float:
+    u = units.replace(" ", "").lower()
+    if u == "m":
+        return v * M_TO_IN
+    if u in ("kgm**-2", "kgm-2", "kg/m2", "mm"):
+        return v * MM_TO_IN
+    raise ValueError(f"unexpected precipitation units {units!r}")
 
 
 # --------------------------------------------------------------------------- models
@@ -281,7 +304,73 @@ class Gefs(_Model):
         return recs
 
 
-MODELS = {"ecmwf": Ecmwf, "gefs": Gefs}
+class Aifs(_Model):
+    """ECMWF AIFS ENS (machine-learning ensemble) open data: per step, the control and the
+    50 perturbed members are in separate files (...-enfo-cf.grib2 / ...-enfo-pf.grib2).
+    Units and accumulation window are read from each GRIB message."""
+    key, name = "aifs", "AIFS ENS"
+    attribution = "Based on data and products of the ECMWF (CC-BY-4.0)."
+
+    def __init__(self, cfg: dict):
+        self.cycles = cfg.get("cycles", [0, 6, 12, 18])
+        self.workers = int(cfg.get("workers", 2))
+        self.bases = cfg.get("bases", ["https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+                                       "https://data.ecmwf.int/forecasts"])
+        self.res_label = "0.25°"
+        self._logged = False
+
+    def max_hours(self, init, cap):
+        return min(cap, 360)
+
+    def _path(self, init, step, kind):
+        return f"{init:%Y%m%d}/{init:%H}z/aifs-ens/0p25/enfo/{init:%Y%m%d%H}0000-{step}h-enfo-{kind}"
+
+    def sentinel_urls(self, init, max_h):
+        return [f"{b}/{self._path(init, max_h, 'pf')}.index" for b in self.bases]
+
+    def tasks(self, init, max_h):
+        return list(range(6, max_h + 1, 6))
+
+    def extra_tasks(self, bins, max_h):
+        return []
+
+    def _fetch_from(self, http, base, init, step, sites, method):
+        recs = []
+        for kind in ("cf", "pf"):
+            url = f"{base}/{self._path(init, step, kind)}"
+            idx = http.text(url + ".index")
+            if idx is None:
+                if kind == "pf":
+                    return None
+                log.debug("no AIFS control file for step %s", step)
+                continue
+            spans = []
+            for line in idx.splitlines():
+                if not line.strip():
+                    continue
+                j = json.loads(line)
+                if j.get("param") != "tp":
+                    continue
+                mem = 0 if kind == "cf" else int(j.get("number") or 0)
+                if kind == "pf" and mem == 0:
+                    continue
+                off, length = int(j["_offset"]), int(j["_length"])
+                spans.append((mem, off, off + length - 1))
+            if not spans:
+                continue
+            for mem, msg in http.ranges(url + ".grib2", spans).items():
+                a, b, units = message_meta(msg)
+                if not self._logged:
+                    self._logged = True
+                    log.info("AIFS tp: units %r, window %d-%d h at step %d", units, a, b, step)
+                for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
+                    recs.append((mem, si, a, b, None if v is None else to_inches(v, units), glat, glon))
+        if not recs:
+            raise RuntimeError(f"no tp messages for AIFS step {step}")
+        return recs
+
+
+MODELS = {"ecmwf": Ecmwf, "aifs": Aifs, "gefs": Gefs}
 
 
 # --------------------------------------------------------------------------- accumulation math
