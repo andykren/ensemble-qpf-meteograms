@@ -2,7 +2,7 @@ name: Update ensemble QPF
 
 on:
   schedule:
-    # every 3 hours at :17 UTC; each run exits quickly if the newest cycle is already done
+    # every 3 hours at :17 UTC; each model exits quickly if its newest run is already done
     - cron: "17 */3 * * *"
   workflow_dispatch:
     inputs:
@@ -19,9 +19,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
+  # The three models download side by side, so a slow one never holds up the others.
+  fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [ecmwf, aifs, gefs]
     steps:
       - uses: actions/checkout@v4
 
@@ -33,32 +38,48 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: ECMWF ENS
-        continue-on-error: true
+      - name: Fetch ${{ matrix.model }}
         env:
           INIT: ${{ inputs.init }}
+          MODEL: ${{ matrix.model }}
         run: |
           EXTRA=""
           if [[ "$INIT" =~ ^[0-9]{10}$ ]]; then EXTRA="--init $INIT --force"; fi
-          python scripts/fetch_qpf.py --model ecmwf $EXTRA
+          python scripts/fetch_qpf.py --model "$MODEL" $EXTRA
 
-      - name: AIFS ENS
-        continue-on-error: true
-        env:
-          INIT: ${{ inputs.init }}
-        run: |
-          EXTRA=""
-          if [[ "$INIT" =~ ^[0-9]{10}$ ]]; then EXTRA="--init $INIT --force"; fi
-          python scripts/fetch_qpf.py --model aifs $EXTRA
+      - name: Keep this model's output for the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-${{ matrix.model }}
+          path: docs/data/*/${{ matrix.model }}_*
+          if-no-files-found: ignore
+          retention-days: 1
 
-      - name: GEFS
-        continue-on-error: true
-        env:
-          INIT: ${{ inputs.init }}
+  # Collects whatever the model jobs produced, rebuilds the run list and commits once.
+  publish:
+    needs: fetch
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Collect model output
+        continue-on-error: true   # nothing to collect when every model was already up to date
+        uses: actions/download-artifact@v4
+        with:
+          pattern: data-*
+          merge-multiple: true
+          path: docs/data
+
+      - name: Rebuild run list
         run: |
-          EXTRA=""
-          if [[ "$INIT" =~ ^[0-9]{10}$ ]]; then EXTRA="--init $INIT --force"; fi
-          python scripts/fetch_qpf.py --model gefs $EXTRA
+          pip install requests
+          python scripts/fetch_qpf.py --manifest-only
 
       - name: Commit new data
         run: |
@@ -72,4 +93,5 @@ jobs:
             git pull --rebase --autostash
             git push
           fi
+
 
