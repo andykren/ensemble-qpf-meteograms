@@ -42,6 +42,15 @@ jobs:
           if [[ "$INIT" =~ ^[0-9]{10}$ ]]; then EXTRA="--init $INIT --force"; fi
           python scripts/fetch_qpf.py --model ecmwf $EXTRA
 
+      - name: AIFS ENS
+        continue-on-error: true
+        env:
+          INIT: ${{ inputs.init }}
+        run: |
+          EXTRA=""
+          if [[ "$INIT" =~ ^[0-9]{10}$ ]]; then EXTRA="--init $INIT --force"; fi
+          python scripts/fetch_qpf.py --model aifs $EXTRA
+
       - name: GEFS
         continue-on-error: true
         env:
@@ -63,3 +72,4 @@ jobs:
             git pull --rebase --autostash
             git push
           fi
+
