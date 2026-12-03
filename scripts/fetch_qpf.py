@@ -160,6 +160,7 @@ class Ecmwf(_Model):
         self.bases = cfg.get("bases", ["https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
                                        "https://data.ecmwf.int/forecasts"])
         self.res_label = self.res.replace("p", ".") + "°"
+        self._warned_ctrl = self._logged_types = False
 
     def max_hours(self, init, cap):
         return min(cap, 360 if init.hour in (0, 12) else 144)
@@ -181,18 +182,32 @@ class Ecmwf(_Model):
         idx = http.text(url + ".index")
         if idx is None:
             return None
-        spans = []
+        spans, types = [], {}
         for line in idx.splitlines():
             if not line.strip():
                 continue
             j = json.loads(line)
-            if j.get("param") != "tp" or j.get("type") not in ("cf", "pf"):
+            if j.get("param") != "tp":
                 continue
-            mem = 0 if j["type"] == "cf" else int(j["number"])
+            typ, num = j.get("type"), j.get("number")
+            types[typ] = types.get(typ, 0) + 1
+            if typ == "pf" and num not in (None, "0"):
+                mem = int(num)
+            elif typ in ("cf", "fc") or (typ == "pf" and num == "0"):
+                # control: "cf" in older docs; labelled "fc" in some newer cycles (as for waves)
+                mem = 0
+            else:
+                continue
             off, length = int(j["_offset"]), int(j["_length"])
             spans.append((mem, off, off + length - 1))
         if not spans:
             raise RuntimeError(f"no tp messages listed in {url}.index")
+        if not any(sp[0] == 0 for sp in spans) and not self._warned_ctrl:
+            self._warned_ctrl = True
+            log.warning("no control member found in %s.index; tp entries by type: %s", url, types)
+        elif not self._logged_types:
+            self._logged_types = True
+            log.info("tp entries by type in %s.index: %s", url.rsplit("/", 1)[-1], types)
         recs = []
         for mem, msg in http.ranges(url + ".grib2", spans).items():
             for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
@@ -477,4 +492,3 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
-
