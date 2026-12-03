@@ -16,6 +16,13 @@
         "https://data.ecmwf.int/forecasts"
       ]
     },
+    "aifs": {
+      "cycles": [0, 6, 12, 18],
+      "bases": [
+        "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+        "https://data.ecmwf.int/forecasts"
+      ]
+    },
     "gefs": {
       "cycles": [0, 6, 12, 18],
       "members": 31,
@@ -26,3 +33,4 @@
     }
   }
 }
+
