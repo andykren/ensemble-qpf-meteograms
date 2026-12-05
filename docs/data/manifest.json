@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-05T04:13:29Z",
+ "updated": "2026-12-05T07:31:14Z",
  "sites": [
   {
    "id": "KRDU",
@@ -47,6 +47,13 @@
    {
     "model": "AIFS ENS",
     "key": "aifs",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KRDU/aifs_2026120500.json",
+    "csv": "data/KRDU/aifs_2026120500.csv"
+   },
+   {
+    "model": "AIFS ENS",
+    "key": "aifs",
     "init": "2026-12-04T18:00:00Z",
     "file": "data/KRDU/aifs_2026120418.json",
     "csv": "data/KRDU/aifs_2026120418.csv"
@@ -85,6 +92,13 @@
     "init": "2026-12-03T12:00:00Z",
     "file": "data/KRDU/aifs_2026120312.json",
     "csv": "data/KRDU/aifs_2026120312.csv"
+   },
+   {
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KRDU/gefs_2026120500.json",
+    "csv": "data/KRDU/gefs_2026120500.csv"
    },
    {
     "model": "GEFS",
@@ -175,6 +189,13 @@
    {
     "model": "AIFS ENS",
     "key": "aifs",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KGSO/aifs_2026120500.json",
+    "csv": "data/KGSO/aifs_2026120500.csv"
+   },
+   {
+    "model": "AIFS ENS",
+    "key": "aifs",
     "init": "2026-12-04T18:00:00Z",
     "file": "data/KGSO/aifs_2026120418.json",
     "csv": "data/KGSO/aifs_2026120418.csv"
@@ -213,6 +234,13 @@
     "init": "2026-12-03T12:00:00Z",
     "file": "data/KGSO/aifs_2026120312.json",
     "csv": "data/KGSO/aifs_2026120312.csv"
+   },
+   {
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KGSO/gefs_2026120500.json",
+    "csv": "data/KGSO/gefs_2026120500.csv"
    },
    {
     "model": "GEFS",
@@ -303,6 +331,13 @@
    {
     "model": "AIFS ENS",
     "key": "aifs",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KFAY/aifs_2026120500.json",
+    "csv": "data/KFAY/aifs_2026120500.csv"
+   },
+   {
+    "model": "AIFS ENS",
+    "key": "aifs",
     "init": "2026-12-04T18:00:00Z",
     "file": "data/KFAY/aifs_2026120418.json",
     "csv": "data/KFAY/aifs_2026120418.csv"
@@ -341,6 +376,13 @@
     "init": "2026-12-03T12:00:00Z",
     "file": "data/KFAY/aifs_2026120312.json",
     "csv": "data/KFAY/aifs_2026120312.csv"
+   },
+   {
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KFAY/gefs_2026120500.json",
+    "csv": "data/KFAY/gefs_2026120500.csv"
    },
    {
     "model": "GEFS",
