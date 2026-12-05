@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-05T07:31:14Z",
+ "updated": "2026-12-05T10:06:05Z",
  "sites": [
   {
    "id": "KRDU",
@@ -16,6 +16,13 @@
  ],
  "runs": {
   "KRDU": [
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KRDU/ecmwf_2026120500.json",
+    "csv": "data/KRDU/ecmwf_2026120500.csv"
+   },
    {
     "model": "ECMWF ENS",
     "key": "ecmwf",
@@ -161,6 +168,13 @@
    {
     "model": "ECMWF ENS",
     "key": "ecmwf",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KGSO/ecmwf_2026120500.json",
+    "csv": "data/KGSO/ecmwf_2026120500.csv"
+   },
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
     "init": "2026-12-04T12:00:00Z",
     "file": "data/KGSO/ecmwf_2026120412.json",
     "csv": "data/KGSO/ecmwf_2026120412.csv"
@@ -300,6 +314,13 @@
    }
   ],
   "KFAY": [
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
+    "init": "2026-12-05T00:00:00Z",
+    "file": "data/KFAY/ecmwf_2026120500.json",
+    "csv": "data/KFAY/ecmwf_2026120500.csv"
+   },
    {
     "model": "ECMWF ENS",
     "key": "ecmwf",
