@@ -6,7 +6,7 @@
   ],
   "method": "nearest",
   "max_hours": 360,
-  "keep_days": 5,
+  "keep_days": 2,
   "models": {
     "ecmwf": {
       "resolution": "0p25",
