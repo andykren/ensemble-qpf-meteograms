@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-09T10:57:01Z",
+ "updated": "2026-12-09T13:56:51Z",
  "sites": [
   {
    "id": "KRDU",
@@ -38,11 +38,11 @@
     "csv": "data/KRDU/ecmwf_2026120800.csv"
    },
    {
-    "model": "ECMWF ENS",
-    "key": "ecmwf",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KRDU/ecmwf_2026120712.json",
-    "csv": "data/KRDU/ecmwf_2026120712.csv"
+    "model": "AIFS ENS",
+    "key": "aifs",
+    "init": "2026-12-09T06:00:00Z",
+    "file": "data/KRDU/aifs_2026120906.json",
+    "csv": "data/KRDU/aifs_2026120906.csv"
    },
    {
     "model": "AIFS ENS",
@@ -87,11 +87,11 @@
     "csv": "data/KRDU/aifs_2026120718.csv"
    },
    {
-    "model": "AIFS ENS",
-    "key": "aifs",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KRDU/aifs_2026120712.json",
-    "csv": "data/KRDU/aifs_2026120712.csv"
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-09T06:00:00Z",
+    "file": "data/KRDU/gefs_2026120906.json",
+    "csv": "data/KRDU/gefs_2026120906.csv"
    },
    {
     "model": "GEFS",
@@ -134,13 +134,6 @@
     "init": "2026-12-07T18:00:00Z",
     "file": "data/KRDU/gefs_2026120718.json",
     "csv": "data/KRDU/gefs_2026120718.csv"
-   },
-   {
-    "model": "GEFS",
-    "key": "gefs",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KRDU/gefs_2026120712.json",
-    "csv": "data/KRDU/gefs_2026120712.csv"
    }
   ],
   "KGSO": [
@@ -166,11 +159,11 @@
     "csv": "data/KGSO/ecmwf_2026120800.csv"
    },
    {
-    "model": "ECMWF ENS",
-    "key": "ecmwf",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KGSO/ecmwf_2026120712.json",
-    "csv": "data/KGSO/ecmwf_2026120712.csv"
+    "model": "AIFS ENS",
+    "key": "aifs",
+    "init": "2026-12-09T06:00:00Z",
+    "file": "data/KGSO/aifs_2026120906.json",
+    "csv": "data/KGSO/aifs_2026120906.csv"
    },
    {
     "model": "AIFS ENS",
@@ -215,11 +208,11 @@
     "csv": "data/KGSO/aifs_2026120718.csv"
    },
    {
-    "model": "AIFS ENS",
-    "key": "aifs",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KGSO/aifs_2026120712.json",
-    "csv": "data/KGSO/aifs_2026120712.csv"
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-09T06:00:00Z",
+    "file": "data/KGSO/gefs_2026120906.json",
+    "csv": "data/KGSO/gefs_2026120906.csv"
    },
    {
     "model": "GEFS",
@@ -262,13 +255,6 @@
     "init": "2026-12-07T18:00:00Z",
     "file": "data/KGSO/gefs_2026120718.json",
     "csv": "data/KGSO/gefs_2026120718.csv"
-   },
-   {
-    "model": "GEFS",
-    "key": "gefs",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KGSO/gefs_2026120712.json",
-    "csv": "data/KGSO/gefs_2026120712.csv"
    }
   ],
   "KFAY": [
@@ -294,11 +280,11 @@
     "csv": "data/KFAY/ecmwf_2026120800.csv"
    },
    {
-    "model": "ECMWF ENS",
-    "key": "ecmwf",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KFAY/ecmwf_2026120712.json",
-    "csv": "data/KFAY/ecmwf_2026120712.csv"
+    "model": "AIFS ENS",
+    "key": "aifs",
+    "init": "2026-12-09T06:00:00Z",
+    "file": "data/KFAY/aifs_2026120906.json",
+    "csv": "data/KFAY/aifs_2026120906.csv"
    },
    {
     "model": "AIFS ENS",
@@ -343,11 +329,11 @@
     "csv": "data/KFAY/aifs_2026120718.csv"
    },
    {
-    "model": "AIFS ENS",
-    "key": "aifs",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KFAY/aifs_2026120712.json",
-    "csv": "data/KFAY/aifs_2026120712.csv"
+    "model": "GEFS",
+    "key": "gefs",
+    "init": "2026-12-09T06:00:00Z",
+    "file": "data/KFAY/gefs_2026120906.json",
+    "csv": "data/KFAY/gefs_2026120906.csv"
    },
    {
     "model": "GEFS",
@@ -390,13 +376,6 @@
     "init": "2026-12-07T18:00:00Z",
     "file": "data/KFAY/gefs_2026120718.json",
     "csv": "data/KFAY/gefs_2026120718.csv"
-   },
-   {
-    "model": "GEFS",
-    "key": "gefs",
-    "init": "2026-12-07T12:00:00Z",
-    "file": "data/KFAY/gefs_2026120712.json",
-    "csv": "data/KFAY/gefs_2026120712.csv"
    }
   ]
  }
