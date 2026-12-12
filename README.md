@@ -1,7 +1,8 @@
 # Ensemble 24-hr QPF Chiclets — NWS Raleigh (experimental)
 
 An interactive chiclet chart and box-and-whisker meteogram of 24-hour QPF from the
-**ECMWF ENS** (51 members) and **GEFS** (31 members). It covers KRDU, KGSO and KFAY.
+**ECMWF ENS** (51 members), the **ECMWF AIFS ENS** machine-learning ensemble (51 members)
+and **GEFS** (31 members), plus run-to-run trend charts. It covers KRDU, KGSO and KFAY.
 More sites can be added in `config.json`.
 
 - `scripts/fetch_qpf.py` gets the precipitation fields only, using HTTP byte ranges read
@@ -11,6 +12,10 @@ More sites can be added in `config.json`.
 - `docs/index.html` is a static page with no outside libraries. Hover any cell or column
   for details, click a member row to draw it on the meteogram, and switch site and run
   from the menus.
+- **Run-to-run trend** (below the main chart): one row per kept run of the selected model,
+  lined up by valid time, colored by the statistic you choose (mean, median, 90th
+  percentile, max, or exceedance probability). Click a column to see box plots of how
+  each run forecast that 24-hour window.
 - `.github/workflows/update-qpf.yml` runs the script every 3 hours and commits new data to
   `docs/data/`. GitHub Pages then serves the page.
 
@@ -67,14 +72,17 @@ add a cron entry like the one below. Then point the web server at `docs/`.
 
 ## Data details
 
-| | ECMWF ENS | GEFS |
-|---|---|---|
-| Source | ECMWF open data (AWS mirror first, then data.ecmwf.int) | NOAA NODD AWS bucket `noaa-gefs-pds` (NOMADS fallback) |
-| Members | control + 50 | control + 30 |
-| Grid | 0.25° | 0.25° to 240 h, then 0.5° (`pgrb2ap5`) |
-| Cycles used | 00Z, 12Z (06Z/18Z only reach 144 h) | 00Z, 06Z, 12Z, 18Z |
-| Precip field | `tp`, metres, running total from the start of the run | `APCP`, mm, in buckets |
-| Ready (approx.) | ~8–9 h after the run starts | ~5–6 h after the run starts |
+| | ECMWF ENS | AIFS ENS | GEFS |
+|---|---|---|---|
+| Source | ECMWF open data, `ifs/0p25/enfo` (AWS mirror first, then data.ecmwf.int) | ECMWF open data, `aifs-ens/0p25/enfo` | NOAA NODD AWS bucket `noaa-gefs-pds` (NOMADS fallback) |
+| Members | control + 50 (control labelled `fc` in the index) | control + 50 (separate `-cf` / `-pf` files) | control + 30 |
+| Grid | 0.25° | 0.25° | 0.25° to 240 h, then 0.5° (`pgrb2ap5`) |
+| Cycles used | 00Z, 12Z (06Z/18Z only reach 144 h) | 00Z, 06Z, 12Z, 18Z | 00Z, 06Z, 12Z, 18Z |
+| Precip field | `tp`, metres, running total | `tp`, kg m⁻²; units and window read from each message | `APCP`, mm, in buckets |
+| Ready (approx.) | ~8–9 h after the run starts | ~7–8 h for day 15 | ~5–6 h after the run starts |
+
+The AIFS ENS control is not an unperturbed run in the IFS sense; ECMWF notes that the
+model's uncertainty cannot be switched off, so treat it as another member.
 
 - **24-h totals** are built from 6-hour amounts: running totals are subtracted, and
   bucket amounts are added up. The script reads each GEFS bucket's time window from its
@@ -85,12 +93,32 @@ add a cron entry like the one below. Then point the web server at `docs/`.
   file has been published before using it.
 - **Missing files** leave blank cells and a warning in the log. The rest of the run is
   still written.
-- **Attribution:** ECMWF data is CC-BY-4.0, and the page credits it automatically.
+- **Attribution:** ECMWF data (IFS and AIFS) is CC-BY-4.0, and the page credits it automatically.
 - **ECMWF 0.1° open data:** ECMWF now publishes 0.1° data about two hours after the 0.25°
   data. To try it, check the directory name on the open-data portal and set
   `"resolution"` in `config.json` to match.
 - **Old runs** are deleted after `keep_days` (default 5). The page's run menu lists every
   run that is kept, so you can compare runs.
+
+## Snow products
+
+The **Show** menu on the page switches between three products. The chiclets, meteogram,
+probabilities and trend charts all follow it.
+
+| Product | ECMWF ENS | AIFS ENS | GEFS |
+|---|---|---|---|
+| **Precip (QPF)** | `tp` | `tp` | `APCP` |
+| **Snowfall, 10:1** = 10 × 24-h snow water | `sf` (snowfall, m of water) | `sf` (kg m⁻²) | `APCP × CSNOW` (precip × categorical snow) |
+| **Snow-depth change** = max(0, depth at end − depth 24 h earlier) | `sd` (m of water) ÷ `rsn` (snow density) → physical depth | not available | `SNOD` (physical depth) |
+
+- 10:1 ignores melting and low snow-to-liquid ratios, so it runs high in marginal, warm
+  events. Snow-depth change accounts for melting and compaction, so it usually runs lower.
+  The two together bracket the likely range.
+- Snow probabilities use 1″, 2″ and 4″ thresholds, and snow has its own color scale.
+- If a run doesn't include a product, the menu marks it "(not in this run)".
+- Each snow product also gets its own CSV (`<model>_<run>_snow10.csv`, `…_sdchg.csv`).
+- Snow fields make each run's downloads larger: about 3–4× for ECMWF and 2× for GEFS. The
+  three models run side by side, so this mostly makes the ECMWF job take longer.
 
 ## Adding a site
 
@@ -105,3 +133,4 @@ formats, including a missing file, 3-hour buckets and a mirror that returns 404s
 serves them locally, runs the script, and checks every 24-hour value against the known
 answer. The only part it doesn't test is ecCodes decoding real GRIB files, so for that
 do the quick `--max-hours 120` run above.
+
