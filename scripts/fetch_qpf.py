@@ -171,10 +171,12 @@ class _Model:
 
 
 class Ecmwf(_Model):
-    """ECMWF IFS ENS open data: one file per step holding all 51 members; tp is metres
-    accumulated from the start of the run."""
+    """ECMWF IFS ENS open data: one file per step holding all 51 members. tp and sf (snowfall)
+    are metres of water accumulated from the start of the run; sd is snow depth in metres of
+    water equivalent and rsn the snow density, which together give the physical depth."""
     key, name = "ecmwf", "ECMWF ENS"
     attribution = "Based on data and products of the ECMWF (CC-BY-4.0)."
+    PARAMS = ("tp", "sf", "sd", "rsn")
 
     def __init__(self, cfg: dict):
         self.res = cfg.get("resolution", "0p25")
@@ -195,7 +197,7 @@ class Ecmwf(_Model):
         return [f"{b}/{self._path(init, max_h)}.index" for b in self.bases]
 
     def tasks(self, init, max_h):
-        return list(range(6, max_h + 1, 6))
+        return list(range(0, max_h + 1, 6))  # step 0 gives the starting snow depth
 
     def extra_tasks(self, bins, max_h):
         return []
@@ -205,44 +207,69 @@ class Ecmwf(_Model):
         idx = http.text(url + ".index")
         if idx is None:
             return None
+        wanted = ("sd", "rsn") if step == 0 else self.PARAMS
         spans, types = [], {}
         for line in idx.splitlines():
             if not line.strip():
                 continue
             j = json.loads(line)
-            if j.get("param") != "tp":
+            par = j.get("param")
+            if par not in wanted:
                 continue
             typ, num = j.get("type"), j.get("number")
-            types[typ] = types.get(typ, 0) + 1
+            if par == "tp":
+                types[typ] = types.get(typ, 0) + 1
             if typ == "pf" and num not in (None, "0"):
                 mem = int(num)
             elif typ in ("cf", "fc") or (typ == "pf" and num == "0"):
-                # control: "cf" in older docs; labelled "fc" in some newer cycles (as for waves)
+                # control: "cf" in older docs; labelled "fc" in newer cycles (as for waves)
                 mem = 0
             else:
                 continue
             off, length = int(j["_offset"]), int(j["_length"])
-            spans.append((mem, off, off + length - 1))
-        if not spans:
+            spans.append(((mem, par), off, off + length - 1))
+        if step > 0 and not any(k[1] == "tp" for k, _, _ in spans):
             raise RuntimeError(f"no tp messages listed in {url}.index")
-        if not any(sp[0] == 0 for sp in spans) and not self._warned_ctrl:
-            self._warned_ctrl = True
-            log.warning("no control member found in %s.index; tp entries by type: %s", url, types)
-        elif not self._logged_types:
-            self._logged_types = True
-            log.info("tp entries by type in %s.index: %s", url.rsplit("/", 1)[-1], types)
+        if not spans:
+            return []
+        if step > 0:
+            if not any(k == (0, "tp") for k, _, _ in spans) and not self._warned_ctrl:
+                self._warned_ctrl = True
+                log.warning("no control member found in %s.index; tp entries by type: %s", url, types)
+            elif not self._logged_types:
+                self._logged_types = True
+                found = sorted({k[1] for k, _, _ in spans})
+                log.info("%s: tp entries by type %s; fields found %s", url.rsplit("/", 1)[-1], types, found)
+        raw = {}
+        for (mem, par), msg in http.ranges(url + ".grib2", spans).items():
+            raw[(mem, par)] = point_values(msg, sites, method)
         recs = []
-        for mem, msg in http.ranges(url + ".grib2", spans).items():
-            for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
-                recs.append((mem, si, 0, step, None if v is None else v * M_TO_IN, glat, glon))
+        for (mem, par), vals in raw.items():
+            for si, (v, glat, glon) in enumerate(vals):
+                if par in ("tp", "sf"):
+                    recs.append((mem, si, par, 0, step, None if v is None else v * M_TO_IN, glat, glon))
+                elif par == "sd":
+                    rho = raw.get((mem, "rsn"), [(None,)] * len(sites))[si][0]
+                    if v is None:
+                        depth = None
+                    elif v <= 0:
+                        depth = 0.0
+                    elif rho and rho > 0:
+                        depth = v * 1000.0 / rho * M_TO_IN  # m water -> m snow -> inches
+                    else:
+                        depth = v * 10 * M_TO_IN  # no density: assume 10:1
+                    recs.append((mem, si, "sd", step, step, depth, glat, glon))
         return recs
 
 
 class Gefs(_Model):
-    """NOAA GEFS on AWS (NODD): one file per member per forecast hour. APCP comes in
-    accumulation buckets whose window is read from each .idx line."""
+    """NOAA GEFS on AWS (NODD): one file per member per forecast hour. APCP and CSNOW come in
+    buckets whose window is read from each .idx line; SNOD is the physical snow depth."""
     key, name = "gefs", "GEFS"
     attribution = "Data: NOAA/NCEP GEFS via the NOAA Open Data Dissemination Program."
+    FIELDS = {":APCP:surface:": ("tp", r"(\d+)-(\d+) hour acc"),
+              ":CSNOW:surface:": ("cs", r"(\d+)-(\d+) hour ave"),
+              ":SNOD:surface:": ("sd", None)}
 
     def __init__(self, cfg: dict):
         self.cycles = cfg.get("cycles", [0, 6, 12, 18])
@@ -264,7 +291,7 @@ class Gefs(_Model):
         return [f"{b}/{self._path(init, self.members - 1, max_h)}.idx" for b in self.bases]
 
     def tasks(self, init, max_h):
-        return [(m, f) for f in range(6, max_h + 1, 6) for m in range(self.members)]
+        return [(m, f) for f in range(0, max_h + 1, 6) for m in range(self.members)]
 
     def extra_tasks(self, bins, max_h):
         # if a 6-hourly file only holds a 3-h bucket, also pull the 3-hourly file before it
@@ -282,34 +309,43 @@ class Gefs(_Model):
         if idx is None:
             return None
         lines = [ln for ln in idx.splitlines() if ln.strip()]
-        spans, windows = [], {}
+        spans, meta = [], {}
         for i, ln in enumerate(lines):
-            if ":APCP:surface:" not in ln:
+            hit = next((v for k, v in self.FIELDS.items() if k in ln), None)
+            if not hit:
                 continue
-            m = re.search(r"(\d+)-(\d+) hour acc", ln)
-            if not m:
-                log.warning("cannot read accumulation window: %s", ln)
-                continue
+            var, pat = hit
+            if pat:
+                m = re.search(pat, ln)
+                if not m:
+                    log.warning("cannot read time window: %s", ln)
+                    continue
+                a, b = int(m.group(1)), int(m.group(2))
+            else:
+                a = b = f
             start = int(ln.split(":")[1])
             end = int(lines[i + 1].split(":")[1]) - 1 if i + 1 < len(lines) else None
             spans.append((i, start, end))
-            windows[i] = (int(m.group(1)), int(m.group(2)))
-        if not spans:
+            meta[i] = (var, a, b)
+        if f > 0 and not any(meta[k][0] == "tp" for k, _, _ in spans):
             raise RuntimeError(f"no APCP in {url}.idx")
         recs = []
         for key, msg in http.ranges(url, spans).items():
-            a, b = windows[key]
+            var, a, b = meta[key]
             for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
-                recs.append((mem, si, a, b, None if v is None else v * MM_TO_IN, glat, glon))
+                if v is not None:
+                    v = v * MM_TO_IN if var == "tp" else v * M_TO_IN if var == "sd" else v
+                recs.append((mem, si, var, a, b, v, glat, glon))
         return recs
 
 
 class Aifs(_Model):
     """ECMWF AIFS ENS (machine-learning ensemble) open data: per step, the control and the
     50 perturbed members are in separate files (...-enfo-cf.grib2 / ...-enfo-pf.grib2).
-    Units and accumulation window are read from each GRIB message."""
+    Units and accumulation window are read from each GRIB message. No snow depth field."""
     key, name = "aifs", "AIFS ENS"
     attribution = "Based on data and products of the ECMWF (CC-BY-4.0)."
+    PARAMS = ("tp", "sf")
 
     def __init__(self, cfg: dict):
         self.cycles = cfg.get("cycles", [0, 6, 12, 18])
@@ -317,7 +353,7 @@ class Aifs(_Model):
         self.bases = cfg.get("bases", ["https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
                                        "https://data.ecmwf.int/forecasts"])
         self.res_label = "0.25°"
-        self._logged = False
+        self._logged = set()
 
     def max_hours(self, init, cap):
         return min(cap, 360)
@@ -349,28 +385,33 @@ class Aifs(_Model):
                 if not line.strip():
                     continue
                 j = json.loads(line)
-                if j.get("param") != "tp":
+                par = j.get("param")
+                if par not in self.PARAMS:
                     continue
                 mem = 0 if kind == "cf" else int(j.get("number") or 0)
                 if kind == "pf" and mem == 0:
                     continue
                 off, length = int(j["_offset"]), int(j["_length"])
-                spans.append((mem, off, off + length - 1))
+                spans.append(((mem, par), off, off + length - 1))
             if not spans:
                 continue
-            for mem, msg in http.ranges(url + ".grib2", spans).items():
+            for (mem, par), msg in http.ranges(url + ".grib2", spans).items():
                 a, b, units = message_meta(msg)
-                if not self._logged:
-                    self._logged = True
-                    log.info("AIFS tp: units %r, window %d-%d h at step %d", units, a, b, step)
+                if par not in self._logged:
+                    self._logged.add(par)
+                    log.info("AIFS %s: units %r, window %d-%d h at step %d", par, units, a, b, step)
                 for si, (v, glat, glon) in enumerate(point_values(msg, sites, method)):
-                    recs.append((mem, si, a, b, None if v is None else to_inches(v, units), glat, glon))
-        if not recs:
+                    recs.append((mem, si, par, a, b, None if v is None else to_inches(v, units), glat, glon))
+        if not any(r[2] == "tp" for r in recs):
             raise RuntimeError(f"no tp messages for AIFS step {step}")
         return recs
 
 
 MODELS = {"ecmwf": Ecmwf, "aifs": Aifs, "gefs": Gefs}
+
+# Products written for the page. "snow10": 24-h snowfall from snow water at 10:1.
+# "sdchg": positive change in physical snow depth over the 24 h.
+PRODUCTS = ("qpf", "snow10", "sdchg")
 
 
 # --------------------------------------------------------------------------- accumulation math
@@ -390,11 +431,38 @@ def six_hour_bins(acc: dict, max_h: int) -> dict:
     return bins
 
 
-def qpf24(bins: dict, fhours: list[int]) -> list:
+def sum24(bins: dict, fhours: list[int], scale: float = 1.0, ndigits: int = 2) -> list:
     out = []
     for f in fhours:
         parts = [bins.get(f - k) for k in (18, 12, 6, 0)]
-        out.append(None if any(p is None for p in parts) else round(sum(parts), 2))
+        out.append(None if any(p is None for p in parts) else round(scale * sum(parts), ndigits))
+    return out
+
+
+def qpf24(bins: dict, fhours: list[int]) -> list:
+    return sum24(bins, fhours)
+
+
+def depth_change24(depth: dict, fhours: list[int]) -> list:
+    """Positive change in snow depth over each 24-h window (melting/compaction floor at 0)."""
+    out = []
+    for f in fhours:
+        a, b = depth.get(f - 24), depth.get(f)
+        out.append(None if a is None or b is None else round(max(0.0, b - a), 1))
+    return out
+
+
+def member_products(store, mem, si, max_h, fhours):
+    """24-h series for each product for one member at one site (None where unavailable)."""
+    tp = store.get((mem, si, "tp"), {})
+    out = {"qpf": qpf24(six_hour_bins(tp, max_h), fhours)}
+    sw = store.get((mem, si, "sf"))
+    if not sw and (mem, si, "cs") in store:  # GEFS: snow water = precip x categorical snow
+        cs = store[(mem, si, "cs")]
+        sw = {w: tp[w] * cs[w] for w in tp if w in cs}
+    out["snow10"] = sum24(six_hour_bins(sw, max_h), fhours, 10.0, 1) if sw else None
+    depth = {b: v for (a, b), v in store.get((mem, si, "sd"), {}).items()}
+    out["sdchg"] = depth_change24(depth, fhours) if depth else None
     return out
 
 
@@ -414,7 +482,7 @@ def pick_init(model, http, now, cap, lookback_h=72):
 
 
 def extract(model, http, init, sites, method, max_h, workers):
-    acc = defaultdict(dict)  # (member, site_index) -> {(a, b): inches}
+    store = defaultdict(dict)  # (member, site_index, var) -> {(a, b): value}
     grid = {}
     failed, missing = [], []
 
@@ -433,12 +501,15 @@ def extract(model, http, init, sites, method, max_h, workers):
                     log.warning("%s task %s failed: %s", model.name, t, e)
                     failed.append(t)
                     continue
-                for mem, si, a, b, v, glat, glon in recs:
+                for mem, si, var, a, b, v, glat, glon in recs:
                     if v is not None:
-                        acc[(mem, si)][(a, b)] = v
+                        store[(mem, si, var)][(a, b)] = v
                     grid[si] = (glat, glon - 360 if glon > 180 else glon)
                 if k % max(1, len(tasks) // 10) == 0 or k == len(tasks):
                     log.info("%s: %d/%d files", model.name, k, len(tasks))
+
+    def tp_bins():
+        return {(m, si): six_hour_bins(a, max_h) for (m, si, var), a in store.items() if var == "tp"}
 
     execute(model.tasks(init, max_h))
     if failed:
@@ -446,50 +517,62 @@ def extract(model, http, init, sites, method, max_h, workers):
         log.info("retrying %d failed downloads in %d s with fewer connections", len(retry), RETRY_PAUSE)
         time.sleep(RETRY_PAUSE)
         execute(retry, max(1, workers // 2))
-    bins = {key: six_hour_bins(a, max_h) for key, a in acc.items()}
-    extra = model.extra_tasks(bins, max_h)
+    extra = model.extra_tasks(tp_bins(), max_h)
     if extra:
         log.info("fetching %d extra files to fill accumulation gaps", len(extra))
         execute(extra)
-        bins = {key: six_hour_bins(a, max_h) for key, a in acc.items()}
-    return bins, grid, failed + missing
+    return store, grid, failed + missing
 
 
-def write_outputs(model, init, sites, bins, grid, method, max_h, out_dir: Path):
+def write_outputs(model, init, sites, store, grid, method, max_h, out_dir: Path):
     fhours = list(range(24, max_h + 1, 6))
-    members = sorted({m for m, _ in bins})
+    members = sorted({m for m, _si, var in store if var == "tp"})
     gen = dt.datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     written = []
     for si, site in enumerate(sites):
         rows = []
         for mem in members:
-            q = qpf24(bins.get((mem, si), {}), fhours)
-            if all(v is None for v in q):
+            p = member_products(store, mem, si, max_h, fhours)
+            if all(v is None for v in p["qpf"]):
                 continue
-            rows.append({"id": "c00" if mem == 0 else f"{mem:02d}", "qpf24": q})
+            row = {"id": "c00" if mem == 0 else f"{mem:02d}", "qpf24": p["qpf"]}
+            for prod in ("snow10", "sdchg"):
+                if p[prod] is not None and any(v is not None for v in p[prod]):
+                    row[prod] = p[prod]
+            rows.append(row)
         if not rows:
             log.error("no usable data for %s", site["id"])
             continue
         gaps = sum(v is None for r in rows for v in r["qpf24"])
         if gaps:
             log.warning("%s: %d missing 24-h values (shown blank)", site["id"], gaps)
+        products = ["qpf"] + [p for p in ("snow10", "sdchg") if any(p in r for r in rows)]
+        for p in ("snow10", "sdchg"):  # every member row carries every listed product
+            if p in products:
+                for r in rows:
+                    r.setdefault(p, [None] * len(fhours))
         glat, glon = grid.get(si, (None, None))
         doc = {
             "model": model.name, "key": model.key, "resolution": model.res_label,
             "init": init.strftime("%Y-%m-%dT%H:%M:%SZ"), "generated": gen, "units": "in",
             "site": site,
             "grid": {"lat": glat, "lon": glon, "method": method},
-            "fhours": fhours, "members": rows, "attribution": model.attribution,
+            "fhours": fhours, "products": products, "members": rows, "attribution": model.attribution,
         }
         d = out_dir / site["id"]
         d.mkdir(parents=True, exist_ok=True)
         stem = f"{model.key}_{init:%Y%m%d%H}"
         (d / f"{stem}.json").write_text(json.dumps(doc, separators=(",", ":")))
-        with open(d / f"{stem}.csv", "w", newline="") as fh:
-            w = csv.writer(fh)
-            w.writerow(["member"] + [f"24h_ending_F{f:03d}" for f in fhours])
-            for r in rows:
-                w.writerow([r["id"]] + ["" if v is None else f"{v:.2f}" for v in r["qpf24"]])
+        for prod, field in (("qpf", "qpf24"), ("snow10", "snow10"), ("sdchg", "sdchg")):
+            if prod not in products:
+                continue
+            name = f"{stem}.csv" if prod == "qpf" else f"{stem}_{prod}.csv"
+            with open(d / name, "w", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(["member"] + [f"24h_ending_F{f:03d}" for f in fhours])
+                for r in rows:
+                    w.writerow([r["id"]] + ["" if v is None else f"{v:.2f}" for v in r[field]])
+        log.info("%s: products %s", site["id"], ", ".join(products))
         written.append(d / f"{stem}.json")
     return written
 
@@ -506,10 +589,12 @@ def write_manifest(out_dir: Path, sites, keep_days: float):
             init = dt.datetime.strptime(m.group(2), "%Y%m%d%H").replace(tzinfo=UTC)
             if init < cutoff:
                 p.unlink()
-                p.with_suffix(".csv").unlink(missing_ok=True)
+                for c in p.parent.glob(p.stem + "*.csv"):
+                    c.unlink(missing_ok=True)
                 continue
             meta = json.loads(p.read_text())
             lst.append({"model": meta["model"], "key": m.group(1), "init": meta["init"],
+                        "products": meta.get("products", ["qpf"]),
                         "file": f"data/{s['id']}/{p.name}", "csv": f"data/{s['id']}/{p.stem}.csv"})
         lst.sort(key=lambda r: r["init"], reverse=True)
         lst.sort(key=lambda r: MODEL_ORDER.get(r["key"], 9))
@@ -575,11 +660,11 @@ def main(argv=None):
 
     log.info("%s %s: extracting %d sites to F%03d (%s)", model.name, f"{init:%Y%m%d%H}",
              len(sites), max_h, method)
-    bins, grid, failed = extract(model, http, init, sites, method, max_h, workers)
-    if not bins:
+    store, grid, failed = extract(model, http, init, sites, method, max_h, workers)
+    if not store:
         log.error("nothing downloaded")
         return 1
-    written = write_outputs(model, init, sites, bins, grid, method, max_h, out_dir)
+    written = write_outputs(model, init, sites, store, grid, method, max_h, out_dir)
     write_manifest(out_dir, sites, cfg.get("keep_days", 5))
     for p in written:
         log.info("wrote %s", p.relative_to(out_dir.parent) if out_dir.parent in p.parents else p)
