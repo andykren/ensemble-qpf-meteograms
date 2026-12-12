@@ -185,13 +185,17 @@ class Ecmwf(_Model):
         self.bases = cfg.get("bases", ["https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
                                        "https://data.ecmwf.int/forecasts"])
         self.res_label = self.res.replace("p", ".") + "°"
-        self._warned_ctrl = self._logged_types = False
+        self._logged_types = False
 
     def max_hours(self, init, cap):
         return min(cap, 360 if init.hour in (0, 12) else 144)
 
     def _path(self, init, step):
         return f"{init:%Y%m%d}/{init:%H}z/ifs/{self.res}/enfo/{init:%Y%m%d%H}0000-{step}h-enfo-ef"
+
+    def _oper_path(self, init, step):
+        # Since the ensemble control replaced HRES, some runs publish it only here (stream oper, type fc)
+        return f"{init:%Y%m%d}/{init:%H}z/ifs/{self.res}/oper/{init:%Y%m%d%H}0000-{step}h-oper-fc"
 
     def sentinel_urls(self, init, max_h):
         return [f"{b}/{self._path(init, max_h)}.index" for b in self.bases]
@@ -232,17 +236,34 @@ class Ecmwf(_Model):
             raise RuntimeError(f"no tp messages listed in {url}.index")
         if not spans:
             return []
-        if step > 0:
-            if not any(k == (0, "tp") for k, _, _ in spans) and not self._warned_ctrl:
-                self._warned_ctrl = True
-                log.warning("no control member found in %s.index; tp entries by type: %s", url, types)
-            elif not self._logged_types:
-                self._logged_types = True
-                found = sorted({k[1] for k, _, _ in spans})
-                log.info("%s: tp entries by type %s; fields found %s", url.rsplit("/", 1)[-1], types, found)
+        sources = [(url + ".grib2", spans)]
+        ctrl_from = "enfo"
+        if not any(k[0] == 0 for k, _, _ in spans):  # control not in the ensemble file: try oper-fc
+            ourl = f"{base}/{self._oper_path(init, step)}"
+            oidx = http.text(ourl + ".index")
+            ospans = []
+            for line in (oidx or "").splitlines():
+                if not line.strip():
+                    continue
+                j = json.loads(line)
+                if j.get("param") in wanted and j.get("type") == "fc" and j.get("levtype", "sfc") == "sfc":
+                    off, length = int(j["_offset"]), int(j["_length"])
+                    ospans.append(((0, j["param"]), off, off + length - 1))
+            if ospans:
+                sources.append((ourl + ".grib2", ospans))
+                ctrl_from = "oper"
+            else:
+                ctrl_from = None
+        if step > 0 and not self._logged_types:
+            self._logged_types = True
+            found = sorted({k[1] for k, _, _ in spans})
+            where = {"enfo": "in the ensemble file", "oper": "from the oper-fc file", None: "NOT FOUND"}[ctrl_from]
+            msg_ = "%s: tp entries by type %s; fields found %s; control %s"
+            (log.warning if ctrl_from is None else log.info)(msg_, url.rsplit("/", 1)[-1], types, found, where)
         raw = {}
-        for (mem, par), msg in http.ranges(url + ".grib2", spans).items():
-            raw[(mem, par)] = point_values(msg, sites, method)
+        for src, sp in sources:
+            for (mem, par), msg in http.ranges(src, sp).items():
+                raw[(mem, par)] = point_values(msg, sites, method)
         recs = []
         for (mem, par), vals in raw.items():
             for si, (v, glat, glon) in enumerate(vals):
@@ -676,3 +697,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
