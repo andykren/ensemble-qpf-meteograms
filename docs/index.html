@@ -356,10 +356,14 @@ function render(){
     const tx=el("text",{x:x+3,y:axY+7,"font-size":9,fill:"#4a5360","text-anchor":"end",transform:`rotate(-90 ${x+3} ${axY+7})`},g);
     tx.textContent=`${pad2(t.getUTCDate())}-${pad2(t.getUTCHours())}z`;
   }
-  for(let f=0; f<=fMax-3; f+=24){
-    const t=vt(init,f); const x=X(f+12);
-    if(x>L+PW) continue;
-    const tx=el("text",{x,y:axY+56,"font-size":10.5,"text-anchor":"middle",fill:"#1b1f24","font-weight":600},g); tx.textContent=DOW[t.getUTCDay()];
+  // one weekday label per UTC calendar day, centred on that day's 12Z (works for any run hour)
+  const day0=Date.UTC(init.getUTCFullYear(),init.getUTCMonth(),init.getUTCDate());
+  for(let t=day0; ; t+=86400e3){
+    const fc=(t-init.getTime())/3600e3+12;
+    if(fc>fMax) break;
+    if(fc<fMin) continue;
+    const tx=el("text",{x:X(fc),y:axY+56,"font-size":10.5,"text-anchor":"middle",fill:"#1b1f24","font-weight":600},g);
+    tx.textContent=DOW[new Date(t).getUTCDay()];
   }
 
   // ---- color bar ----
@@ -644,5 +648,4 @@ async function safeLoad(i){ try{ await load(i); }catch(err){ document.querySelec
 </script>
 </body>
 </html>
-
 
