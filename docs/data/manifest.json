@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-12T02:19:53Z",
+ "updated": "2026-12-12T02:35:29Z",
  "sites": [
   {
    "id": "KRDU",
@@ -21,7 +21,9 @@
     "key": "ecmwf",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10",
+     "sdchg"
     ],
     "file": "data/KRDU/ecmwf_2026121112.json",
     "csv": "data/KRDU/ecmwf_2026121112.csv"
@@ -61,7 +63,8 @@
     "key": "aifs",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10"
     ],
     "file": "data/KRDU/aifs_2026121112.json",
     "csv": "data/KRDU/aifs_2026121112.csv"
@@ -131,7 +134,9 @@
     "key": "gefs",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10",
+     "sdchg"
     ],
     "file": "data/KRDU/gefs_2026121112.json",
     "csv": "data/KRDU/gefs_2026121112.csv"
@@ -193,7 +198,9 @@
     "key": "ecmwf",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10",
+     "sdchg"
     ],
     "file": "data/KGSO/ecmwf_2026121112.json",
     "csv": "data/KGSO/ecmwf_2026121112.csv"
@@ -233,7 +240,8 @@
     "key": "aifs",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10"
     ],
     "file": "data/KGSO/aifs_2026121112.json",
     "csv": "data/KGSO/aifs_2026121112.csv"
@@ -303,7 +311,9 @@
     "key": "gefs",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10",
+     "sdchg"
     ],
     "file": "data/KGSO/gefs_2026121112.json",
     "csv": "data/KGSO/gefs_2026121112.csv"
@@ -365,7 +375,9 @@
     "key": "ecmwf",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10",
+     "sdchg"
     ],
     "file": "data/KFAY/ecmwf_2026121112.json",
     "csv": "data/KFAY/ecmwf_2026121112.csv"
@@ -405,7 +417,8 @@
     "key": "aifs",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10"
     ],
     "file": "data/KFAY/aifs_2026121112.json",
     "csv": "data/KFAY/aifs_2026121112.csv"
@@ -475,7 +488,9 @@
     "key": "gefs",
     "init": "2026-12-11T12:00:00Z",
     "products": [
-     "qpf"
+     "qpf",
+     "snow10",
+     "sdchg"
     ],
     "file": "data/KFAY/gefs_2026121112.json",
     "csv": "data/KFAY/gefs_2026121112.csv"
