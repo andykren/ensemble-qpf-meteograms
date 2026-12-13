@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-13T19:25:53Z",
+ "updated": "2026-12-13T22:34:36Z",
  "sites": [
   {
    "id": "KRDU",
@@ -16,6 +16,18 @@
  ],
  "runs": {
   "KRDU": [
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
+    "init": "2026-12-13T12:00:00Z",
+    "products": [
+     "qpf",
+     "snow10",
+     "sdchg"
+    ],
+    "file": "data/KRDU/ecmwf_2026121312.json",
+    "csv": "data/KRDU/ecmwf_2026121312.csv"
+   },
    {
     "model": "ECMWF ENS",
     "key": "ecmwf",
@@ -218,6 +230,18 @@
    {
     "model": "ECMWF ENS",
     "key": "ecmwf",
+    "init": "2026-12-13T12:00:00Z",
+    "products": [
+     "qpf",
+     "snow10",
+     "sdchg"
+    ],
+    "file": "data/KGSO/ecmwf_2026121312.json",
+    "csv": "data/KGSO/ecmwf_2026121312.csv"
+   },
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
     "init": "2026-12-13T00:00:00Z",
     "products": [
      "qpf",
@@ -414,6 +438,18 @@
    }
   ],
   "KFAY": [
+   {
+    "model": "ECMWF ENS",
+    "key": "ecmwf",
+    "init": "2026-12-13T12:00:00Z",
+    "products": [
+     "qpf",
+     "snow10",
+     "sdchg"
+    ],
+    "file": "data/KFAY/ecmwf_2026121312.json",
+    "csv": "data/KFAY/ecmwf_2026121312.csv"
+   },
    {
     "model": "ECMWF ENS",
     "key": "ecmwf",
